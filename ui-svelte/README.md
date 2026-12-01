@@ -226,15 +226,20 @@ docker run --rm -p 127.0.0.1:3002:3002 fluxmq-console:preview \
 
 ## Identity
 
-FluxMQ uses a message-routing symbol and the exact product name **FluxMQ**.
+FluxMQ uses a slanted hash symbol and the exact product name **FluxMQ**.
 Graphite surfaces and cool blue accents accompany IBM Plex Sans interface text
-and larger IBM Plex Mono metric values. All graphics are upright. Client and subscription details use full pages with
+and larger IBM Plex Mono metric values. The logo pairs the original hash with a bold, slanted Outfit wordmark. Client and subscription details use full pages with
 addressable URLs and return navigation that preserves filters, pagination, and
 scroll position. Node inspection uses a responsive side drawer. The sidebar is dedicated to navigation;
 there are no accounts or workspace controls. Green denotes operational state.
 
 The logo is editable SVG at `public/brand/fluxmq-symbol.svg`; the wordmark is
-`public/brand/fluxmq-wordmark.svg` (IBM Plex Sans should be installed when editing).
+`public/brand/fluxmq-wordmark.svg`. The hash and MQ use the UI’s blue accent (`#385FD0`), while Flux is charcoal.
+The `-dark.svg` variants use the dark UI’s blue accent (`#8BAAFF`) for the
+hash and MQ, and white for Flux. The
+wordmark uses vector outlines, so it does not require a runtime font. Outfit’s
+SIL Open Font License is included in `public/brand/Outfit-OFL.txt`. The favicon
+is `public/brand/fluxmq-favicon.svg` and adapts to the browser’s colour scheme.
 The Abstract Machines logotype was sourced from https://www.absmach.eu/.
 IBM Plex fonts were sourced through Google Fonts on 2026-11-22 and are hosted
 locally. Their SIL Open Font Licenses are included in `public/fonts/`.
