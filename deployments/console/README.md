@@ -68,8 +68,8 @@ collector history; restarting the console resets it. The Overview page shows
 Rates count incoming application publishes (including attempts that may fail),
 and byte totals count payloads. MQTT control packets and forwarded deliveries
 are excluded. MQTT and WebSocket each combine MQTT 3.1.1 and MQTT 5 traffic.
-Session inventory still covers MQTT and AMQP 0.9.1; HTTP and CoAP do not create
-MQTT sessions, and AMQP 1.0 session inventory is not exposed. Older brokers
+Session inventory covers MQTT, AMQP 0.9.1 and AMQP 1.0; HTTP and CoAP do not create
+MQTT sessions. Older brokers
 without ingress counters do not show the new panel. Connected MQTT sessions
 report TCP or WebSocket as a separate transport in the Sessions table, filters,
 summary cards, CSV export and client details. Persisted sessions without a live

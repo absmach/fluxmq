@@ -202,7 +202,10 @@ fs.mkdirSync(shots, { recursive: true });
       .evaluate((e) => getComputedStyle(e).backgroundColor),
   );
   await delivery.screenshot({ path: shots + '/protocol-delivery-light.png' });
-  assert.ok((await delivery.boundingBox()).height < 180, 'protocol summary stays compact');
+  assert.ok(
+    (await delivery.locator('.protocol-lanes').boundingBox()).height < 180,
+    'protocol cards stay compact independently of the inventory explanation and footer',
+  );
   const cardRows = await delivery
     .locator('.protocol-lane')
     .evaluateAll((es) => es.map((e) => e.getBoundingClientRect().top));
