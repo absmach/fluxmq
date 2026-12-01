@@ -66,6 +66,12 @@ body {
   height: 38px;
   transform: none;
 }
+.brand img.brand-wordmark {
+  width: 190px;
+  height: 42px;
+  object-fit: contain;
+  object-position: left center;
+}
 .brand > span {
   font-family: 'IBM Plex Sans', sans-serif;
   font-size: 32px;

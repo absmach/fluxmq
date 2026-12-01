@@ -84,6 +84,7 @@
   let paused = $state(false);
   let mobileOpen = $state(false);
   let theme = $state(document.documentElement.dataset.theme ?? 'dark');
+  const logoSource = $derived(`/brand/fluxmq-symbol${theme === 'dark' ? '-dark' : ''}.svg`);
   let search = $state('');
   let filter = $state('all');
   let protocol = $state('all');
@@ -615,9 +616,17 @@
         }}
         aria-label="FluxMQ overview"
       >
-        <img src="/brand/fluxmq-symbol.svg" alt="" width="36" height="36" /><span>
-          Flux<span class="brand-mq">MQ</span>
-        </span>
+        {#if iconRail}
+          <img src={logoSource} alt="" width="36" height="36" />
+        {:else}
+          <img
+            class="brand-wordmark"
+            src={`/brand/fluxmq-wordmark${theme === 'dark' ? '-dark' : ''}.svg`}
+            alt=""
+            width="190"
+            height="42"
+          />
+        {/if}
       </a>
     </div>
     <nav aria-label="Main navigation">
@@ -1662,7 +1671,7 @@
       <Icon name="close" />
     </button>
   </div>
-  <img src="/brand/fluxmq-symbol.svg" alt="" width="48" height="48" />
+  <img src={logoSource} alt="" width="48" height="48" />
   <h2>
     {snapshot?.mode === 'demo' ? 'Demo environment' : 'Broker connections'}
   </h2>

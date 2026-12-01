@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <g stroke="#6389ED" stroke-width="3.5" stroke-linecap="round"><path d="M8 9h5c11 0 12 15 23 15h4M8 24h32M8 39h5c11 0 12-15 23-15h4"/></g>
-  <g fill="#6389ED"><circle cx="7" cy="9" r="3.5"/><circle cx="7" cy="24" r="3.5"/><circle cx="7" cy="39" r="3.5"/><circle cx="40" cy="24" r="4"/></g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 0 63 64" color="#385FD0" role="img" aria-label="FluxMQ monogram"><title>FluxMQ</title><path fill="currentColor" d="M7 54 17 9h8L15 54ZM25 54 35 9h8L33 54ZM9 16h48l-2 8H7ZM5 33h43l-2 8H3Z"/></svg>
