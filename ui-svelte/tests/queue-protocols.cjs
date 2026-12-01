@@ -119,7 +119,10 @@ const shots = process.env.FLUXMQ_SCREENSHOT_DIR || '/tmp/fluxmq-console-screensh
     await page.locator('.queue-config').first().innerText(),
     /Queue type\s+Not reported/,
   );
-  await page.getByRole('link', { name: 'All queues' }).click();
+  await page
+    .getByRole('navigation', { name: 'Detail navigation' })
+    .getByRole('link', { name: 'Queues', exact: true })
+    .click();
   await page.getByLabel('Queue type', { exact: true }).selectOption('');
   await page.waitForFunction(
     () => document.querySelectorAll('.queue-inventory .client-link').length === 9,
