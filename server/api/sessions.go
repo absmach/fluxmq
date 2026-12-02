@@ -9,7 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -150,12 +150,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if s.amqpBroker != nil && corebroker.IsAMQP091Client(clientID) {
 		connID := strings.TrimPrefix(clientID, corebroker.AMQP091ClientPrefix)
 		if s.amqpBroker.HasConnection(connID) {
-			writeJSON(w, http.StatusOK, amqpSessionResponse(
-				clientID,
-				s.amqpBroker.ConnectionName(connID),
-				s.amqpBroker.ConnectionSubscriptions(connID),
-				true,
-			))
+			writeJSON(w, http.StatusOK, s.amqpSession(clientID, true))
 			return
 		}
 	}
@@ -173,42 +168,36 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listSessions(ctx context.Context, prefix, state string, limit int, pageToken string) ([]sessionResponse, string, error) {
 	byClientID := make(map[string]sessionResponse)
 
+	// MQTT sessions are paged by their broker, because a snapshot reads the
+	// message and subscription stores. mqttNext bounds this page when MQTT has
+	// more: merging a later client would move the page token past MQTT sessions
+	// that have not been returned yet.
+	mqttNext := ""
 	if s.broker != nil {
-		snapshots, _, err := s.broker.ListSessions(ctx, mqttbroker.SessionListFilter{
-			Prefix: prefix,
-			State:  state,
-			Limit:  0,
+		snapshots, next, err := s.broker.ListSessions(ctx, mqttbroker.SessionListFilter{
+			Prefix:    prefix,
+			State:     state,
+			Limit:     limit,
+			PageToken: pageToken,
 		})
 		if err != nil {
 			return nil, "", err
 		}
+		mqttNext = next
 		for _, snapshot := range snapshots {
 			resp := sessionToResponse(snapshot)
 			byClientID[resp.ClientID] = resp
 		}
 	}
 
-	if s.amqpBroker != nil && stateAllowsConnected(state) {
-		for _, connID := range s.amqpBroker.ConnectionIDs() {
-			clientID := corebroker.PrefixedAMQP091ClientID(connID)
-			if prefix != "" && !strings.HasPrefix(clientID, prefix) {
-				continue
-			}
-			if _, exists := byClientID[clientID]; exists {
-				continue
-			}
-			byClientID[clientID] = amqpSessionResponse(
-				clientID,
-				s.amqpBroker.ConnectionName(connID),
-				s.amqpBroker.ConnectionSubscriptions(connID),
-				false,
-			)
-		}
+	inPage := func(clientID string) bool {
+		return strings.HasPrefix(clientID, prefix) && clientID > pageToken &&
+			(mqttNext == "" || clientID <= mqttNext)
 	}
 
 	if s.amqp1Broker != nil && stateAllowsConnected(state) {
 		for _, snap := range s.amqp1Broker.ConnectionSnapshots() {
-			if prefix != "" && !strings.HasPrefix(snap.ClientID, prefix) {
+			if !inPage(snap.ClientID) {
 				continue
 			}
 			byClientID[snap.ClientID] = amqp1SessionResponse(snap, false)
@@ -219,35 +208,43 @@ func (s *Server) listSessions(ctx context.Context, prefix, state string, limit i
 	for clientID := range byClientID {
 		clientIDs = append(clientIDs, clientID)
 	}
-	sort.Strings(clientIDs)
-
-	start := 0
-	if pageToken != "" {
-		start = len(clientIDs)
-		for i, clientID := range clientIDs {
-			if clientID > pageToken {
-				start = i
-				break
+	if s.amqpBroker != nil && stateAllowsConnected(state) {
+		for _, connID := range s.amqpBroker.ConnectionIDs() {
+			clientID := corebroker.PrefixedAMQP091ClientID(connID)
+			if _, exists := byClientID[clientID]; !exists && inPage(clientID) {
+				clientIDs = append(clientIDs, clientID)
 			}
 		}
 	}
+	slices.Sort(clientIDs)
 
-	end := len(clientIDs)
-	if limit > 0 && start+limit < end {
-		end = start + limit
+	nextPageToken := mqttNext
+	if limit > 0 && limit < len(clientIDs) {
+		clientIDs = clientIDs[:limit]
+		nextPageToken = clientIDs[limit-1]
 	}
 
-	page := make([]sessionResponse, 0, end-start)
-	for _, clientID := range clientIDs[start:end] {
-		page = append(page, byClientID[clientID])
-	}
-
-	nextPageToken := ""
-	if end < len(clientIDs) && len(page) > 0 {
-		nextPageToken = page[len(page)-1].ClientID
+	page := make([]sessionResponse, 0, len(clientIDs))
+	for _, clientID := range clientIDs {
+		resp, ok := byClientID[clientID]
+		if !ok {
+			resp = s.amqpSession(clientID, false)
+		}
+		page = append(page, resp)
 	}
 
 	return page, nextPageToken, nil
+}
+
+// amqpSession describes the AMQP 0.9.1 connection behind a prefixed client ID.
+func (s *Server) amqpSession(clientID string, includeSubscriptions bool) sessionResponse {
+	connID := strings.TrimPrefix(clientID, corebroker.AMQP091ClientPrefix)
+	return amqpSessionResponse(
+		clientID,
+		s.amqpBroker.ConnectionName(connID),
+		s.amqpBroker.ConnectionSubscriptions(connID),
+		includeSubscriptions,
+	)
 }
 
 func stateAllowsConnected(state string) bool {

@@ -99,23 +99,21 @@ func TestLiveCollectionRatesAndUnreachableNode(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/overview":
 			writeJSON(w, map[string]any{"node_id": "node-a", "is_leader": true, "uptime_seconds": 60, "sessions": map[string]int{"connected": 7}, "stats": map[string]any{"messages": map[string]float64{"received": received, "sent": 900}, "bytes": map[string]int{"received": 12000, "sent": 9000}}})
-		case "/api/v1/sessions":
-			writeJSON(w, map[string]any{"sessions": []session{{ClientID: "client-a", Connected: true}}, "next_page_token": "more"})
-		case "/api/v1/subscriptions":
-			writeJSON(w, map[string]any{"subscriptions": []subscription{{Filter: "devices/+", Subscribers: 3}}})
 		default:
+			// Background collection must not scan the broker's inventory.
+			t.Errorf("unexpected background request: %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	}))
 	c := newCollector([]string{upstream.URL}, false)
-	first := c.collect(context.Background(), true)
-	if first.Mode != "live" || len(first.Nodes) != 1 || !first.Nodes[0].Healthy || first.Nodes[0].Connections != 7 || first.Sessions[0].NodeID != "node-a" || !first.Limited {
+	first := c.collect(context.Background())
+	if first.Mode != "live" || len(first.Nodes) != 1 || !first.Nodes[0].Healthy || first.Nodes[0].Connections != 7 {
 		t.Fatalf("bad live snapshot: %+v", first)
 	}
 	first.Timestamp -= 2000
 	first.Nodes[0].Received = 1000
 	c.publish(first)
-	second := c.collect(context.Background(), false)
+	second := c.collect(context.Background())
 	if rate := second.Points["all"].Incoming; rate < 90 || rate > 101 {
 		t.Fatalf("incorrect elapsed-time rate: %v", rate)
 	}
@@ -123,13 +121,13 @@ func TestLiveCollectionRatesAndUnreachableNode(t *testing.T) {
 	second.Timestamp -= 2000
 	second.Nodes[0].Received = 5000
 	c.publish(second)
-	reset := c.collect(context.Background(), false)
+	reset := c.collect(context.Background())
 	if reset.Points["all"].Incoming != 0 {
 		t.Fatal("counter reset produced a nonzero rate")
 	}
 	c.publish(reset)
 	upstream.Close()
-	failed := c.collect(context.Background(), false)
+	failed := c.collect(context.Background())
 	if failed.Warning == "" || failed.Nodes[0].Healthy || failed.Nodes[0].Connections != 7 || failed.Points["all"].Incoming != 0 {
 		t.Fatalf("failed node not marked stale: %+v", failed)
 	}
@@ -169,9 +167,9 @@ func TestRecoveryReplacesTemporaryNodeIdentity(t *testing.T) {
 	}))
 	defer upstream.Close()
 	c := newCollector([]string{upstream.URL}, false)
-	c.publish(c.collect(context.Background(), false))
+	c.publish(c.collect(context.Background()))
 	available = true
-	c.publish(c.collect(context.Background(), false))
+	c.publish(c.collect(context.Background()))
 	if len(c.nodeURLs) != 1 || c.nodeURLs["recovered-node"] != upstream.URL {
 		t.Fatalf("stale identities after recovery: %+v", c.nodeURLs)
 	}

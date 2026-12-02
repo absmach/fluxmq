@@ -117,7 +117,6 @@ type snapshot struct {
 	Points        map[string]point   `json:"points"`
 	History       map[string][]point `json:"history,omitempty"`
 	Warning       string             `json:"warning"`
-	Limited       bool               `json:"inventory_limited"`
 }
 type collector struct {
 	mu        sync.RWMutex
@@ -317,27 +316,19 @@ func (o *overview) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (c *collector) collect(ctx context.Context, inventory bool) snapshot {
+// collect polls broker overviews only. Session and subscription inventory costs
+// the broker a full scan, so inventoryPage fetches it when a view needs it.
+func (c *collector) collect(ctx context.Context) snapshot {
 	now := time.Now()
 	c.mu.RLock()
 	previous := c.current
 	c.mu.RUnlock()
-	s := snapshot{Mode: "live", Timestamp: now.UnixMilli(), Nodes: []node{}, Sessions: previous.Sessions, Subscriptions: previous.Subscriptions, Points: map[string]point{}, Limited: previous.Limited}
-	if s.Sessions == nil {
-		s.Sessions = []session{}
-	}
-	if s.Subscriptions == nil {
-		s.Subscriptions = []subscription{}
-	}
+	s := snapshot{Mode: "live", Timestamp: now.UnixMilli(), Nodes: []node{}, Sessions: []session{}, Subscriptions: []subscription{}, Points: map[string]point{}}
 	type result struct {
-		node           node
-		url            string
-		sessions       []session
-		subscriptions  []subscription
-		limited        bool
-		err            error
-		inventoryError bool
-		peers          []clusterPeer
+		node  node
+		url   string
+		err   error
+		peers []clusterPeer
 	}
 	results := make(chan result, len(c.urls))
 	for _, base := range c.urls {
@@ -380,41 +371,8 @@ func (c *collector) collect(ctx context.Context, inventory bool) snapshot {
 			}
 			out.node = n
 			out.peers = raw.Cluster.Nodes
-			if inventory {
-				var list struct {
-					Sessions []session `json:"sessions"`
-					Next     string    `json:"next_page_token"`
-				}
-				if err := c.get(ctx, base+"/api/v1/sessions?limit=200", &list); err != nil {
-					out.inventoryError = true
-				} else {
-					out.sessions = list.Sessions
-					out.limited = list.Next != ""
-					for i := range out.sessions {
-						out.sessions[i].NodeID = id
-					}
-				}
-				var subs struct {
-					Subscriptions []subscription `json:"subscriptions"`
-					Next          string         `json:"next_page_token"`
-				}
-				if err := c.get(ctx, base+"/api/v1/subscriptions?limit=200", &subs); err != nil {
-					out.inventoryError = true
-				} else {
-					out.subscriptions = subs.Subscriptions
-					out.limited = out.limited || subs.Next != ""
-					for i := range out.subscriptions {
-						out.subscriptions[i].NodeID = id
-					}
-				}
-			}
 			results <- out
 		}(base)
-	}
-	if inventory {
-		s.Sessions = []session{}
-		s.Subscriptions = []subscription{}
-		s.Limited = false
 	}
 	all := point{Time: s.Timestamp}
 	// Preserve configured node order even when requests complete out of order.
@@ -429,9 +387,6 @@ func (c *collector) collect(ctx context.Context, inventory bool) snapshot {
 		n := r.node
 		if r.err != nil {
 			s.Warning = "Some brokers are unreachable. Their last known values are retained; current rates exclude them."
-		}
-		if r.inventoryError {
-			s.Warning = "Session or subscription inventory could not be refreshed. Some results may be missing."
 		}
 		elapsed := float64(s.Timestamp-previous.Timestamp) / 1000
 		p := point{Time: s.Timestamp, Connections: n.Connections}
@@ -457,11 +412,6 @@ func (c *collector) collect(ctx context.Context, inventory bool) snapshot {
 			all.Connections += p.Connections
 		}
 		nodeURLs[n.ID] = base
-		if inventory {
-			s.Sessions = append(s.Sessions, r.sessions...)
-			s.Subscriptions = append(s.Subscriptions, r.subscriptions...)
-			s.Limited = s.Limited || r.limited
-		}
 	}
 	// A broker may be unavailable at startup, then reveal its node ID on
 	// recovery. Replace the routing table so the temporary URL identity cannot
@@ -613,14 +563,12 @@ func demoSnapshot(at time.Time) snapshot {
 	return s
 }
 func (c *collector) run(ctx context.Context) {
-	tick := 0
 	for {
 		if c.demo {
 			c.publish(demoSnapshot(time.Now()))
 		} else {
-			c.publish(c.collect(ctx, tick%5 == 0))
+			c.publish(c.collect(ctx))
 		}
-		tick++
 		select {
 		case <-ctx.Done():
 			return
@@ -731,7 +679,7 @@ func main() {
 			c.publish(demoSnapshot(now.Add(-time.Duration(i) * 2 * time.Second)))
 		}
 	} else {
-		c.publish(c.collect(ctx, true))
+		c.publish(c.collect(ctx))
 	}
 	go c.run(ctx)
 	server := &http.Server{Addr: *listen, Handler: hostGuard(strings.Split(*allowedHosts, ","), handler(c)), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 60 * time.Second}

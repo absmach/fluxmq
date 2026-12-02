@@ -111,7 +111,7 @@ func TestReportedClusterMembersAreNotProbed(t *testing.T) {
 		writeJSON(w, map[string]any{"node_id": "configured", "cluster_mode": true, "cluster": map[string]any{"nodes": []map[string]any{{"id": "configured"}, {"id": "discovered", "address": peer.URL, "healthy": true, "version": "v1"}, {"id": "discovered", "address": peer.URL}}}})
 	}))
 	c := newCollector([]string{upstream.URL}, false)
-	s := c.collect(context.Background(), false)
+	s := c.collect(context.Background())
 	if len(s.Nodes) != 2 || !s.Nodes[1].Unmonitored || s.Nodes[1].Address != "" || s.Nodes[1].ReportedHealthy == nil || !*s.Nodes[1].ReportedHealthy {
 		t.Fatalf("missing membership metadata: %+v", s.Nodes)
 	}
@@ -123,7 +123,7 @@ func TestReportedClusterMembersAreNotProbed(t *testing.T) {
 	}
 	c.publish(s)
 	upstream.Close()
-	offline := c.collect(context.Background(), false)
+	offline := c.collect(context.Background())
 	if len(offline.Nodes) != 2 {
 		t.Fatal("outage hid known membership")
 	}

@@ -84,8 +84,8 @@ API strings are rendered as text, never injected as HTML.
 ## Streaming and operational limits
 
 One shared collector polls each configured broker's overview every two seconds
-after the previous collection completes. It refreshes session/subscription
-inventory every five cycles. All browser clients share this collector through
+after the previous collection completes. It never requests session or subscription
+inventory. All browser clients share this collector through
 Server-Sent Events; opening another tab does not add overview polling. On-demand
 inventory and queue inspection requests are per browser.
 
@@ -97,9 +97,10 @@ excluded from current throughput. The console retains at most 450 samples per
 scope (about 15 minutes at the normal cadence); history is not durable and starts
 empty for real brokers. Demo mode seeds simulated history.
 
-The shared SSE snapshot samples at most 200 sessions and 200 subscription filters
-per node to bound background collection and stream size. Sessions and Subscriptions
-use a separate paginated endpoint: one bounded 200-record page per node per request.
+In live mode the shared SSE snapshot carries no inventory. Sessions, Subscriptions and
+the node overview's session mix use a separate paginated endpoint only while they are
+open: one bounded 200-record page per node per request. The session mix covers the
+first page.
 Normal session browsing continues on demand; search and protocol/queue-depth sorting
 traverse all pages. Subscription aggregation also continues across pages. Incomplete
 counts are labeled as loaded. Query changes cancel requests; partial failures remain
@@ -142,7 +143,7 @@ connections or errors), keeping units consistent.
 Subscription clients are fetched on demand from the broker's dedicated endpoint,
 200 per node per request. Continuation tokens support loading further pages;
 partial failures remain visible and retryable. Clients are identified by both
-node ID and client ID, and detail lookup works beyond the sampled session list.
+node ID and client ID, and detail lookup works beyond the loaded session list.
 Demo topic counts are derived from the connected sample sessions so drilldown
 counts agree with the displayed subscription inventory.
 
@@ -164,7 +165,7 @@ session detail dialog, subscriptions directory, and subscription-client page.
 | Protocol, authentication, authorization, packet errors          | Separate health counters and per-node detail fields                                                                               |
 | Client connection name, protocol, timestamps, MQTT settings     | Preserved through the Go adapter and shown on the client page; AMQP uses consumer-specific presentation                           |
 | Client subscriptions and QoS                                    | Shown with available subscription options and a link to connected clients                                                         |
-| Subscription → clients → client details                         | Restored, including direct lookup outside the sampled inventory, multi-node identity, partial-failure reporting, and continuation |
+| Subscription → clients → client details                         | Restored, including direct lookup outside the listed inventory, multi-node identity, partial-failure reporting, and continuation  |
 | Search, state/scope filtering, page size, first/last navigation | Available on relevant tables; node inspection no longer mutates scope                                                             |
 | Broker-info and subscription-detail bookmarks                   | Legacy paths continue to open the corresponding page                                                                              |
 | Remove Selected                                                 | The old button had no action handler; this console remains read-only                                                              |

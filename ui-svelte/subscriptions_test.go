@@ -111,7 +111,7 @@ func TestBrokerMetadataAndClientSettingsArePreserved(t *testing.T) {
 	}))
 	defer upstream.Close()
 	c := newCollector([]string{upstream.URL}, false)
-	snap := c.collect(context.Background(), false)
+	snap := c.collect(context.Background())
 	n := snap.Nodes[0]
 	if n.ClusterMode == nil || !*n.ClusterMode || n.Version != "v1" || n.TransportAddress != "10.0.0.1:7946" || n.Errors != 10 || n.AuthzErrors != 2 {
 		t.Fatalf("node metadata lost: %+v", n)

@@ -5,12 +5,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"github.com/absmach/fluxmq/storage"
 	"github.com/absmach/fluxmq/storage/memory"
 	"github.com/absmach/fluxmq/storage/messages"
+	amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
 const (
@@ -504,4 +507,111 @@ func TestSessionResponsePreservesTransport(t *testing.T) {
 			t.Fatalf("lost protocol/transport: %+v", got)
 		}
 	}
+}
+
+// countingMessages counts the store reads made to describe stored sessions.
+type countingMessages struct {
+	storage.MessageStore
+	lists int
+}
+
+func (c *countingMessages) List(prefix string) ([]*message.Envelope, error) {
+	c.lists++
+	return c.MessageStore.List(prefix)
+}
+
+type countingStore struct {
+	*memory.Store
+	messages *countingMessages
+}
+
+func (s *countingStore) Messages() storage.MessageStore { return s.messages }
+
+func TestSessionsListReadsOnlyTheRequestedPage(t *testing.T) {
+	store := memory.New()
+	counted := &countingStore{Store: store, messages: &countingMessages{MessageStore: store.Messages()}}
+	b := mqttbroker.NewBroker(counted, nil)
+	for i := range 20 {
+		if err := store.Sessions().Save(&storage.Session{ClientID: fmt.Sprintf("client-%02d", i), Version: 5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := New(Config{}, b, nil, nil, nil, nil, nil, slog.Default())
+	before := counted.messages.lists
+
+	page, next, err := srv.listSessions(t.Context(), "", "", 2, "client-04")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 2 || page[0].ClientID != "client-05" || next != "client-06" {
+		t.Fatalf("unexpected page: %+v next %q", page, next)
+	}
+	if reads := counted.messages.lists - before; reads != 4 {
+		t.Fatalf("expected inflight and queue reads for 2 sessions, got %d reads", reads)
+	}
+}
+
+// Client IDs on both sides of the "amqp091:" prefix exercise the merged cursor.
+func TestSessionsListMergesProtocolsAcrossPages(t *testing.T) {
+	store := memory.New()
+	b := mqttbroker.NewBroker(store, nil)
+	amqp := amqpbroker.New(nil, nil)
+	want := []string{"a-1", "a-2", "b-1", "b-2", "b-3"}
+	for _, id := range want {
+		createSession(t, b, store, id, true, testTopicFilter)
+	}
+	want = append(want, connectAMQP(t, amqp, 3)...)
+	slices.Sort(want)
+	srv := New(Config{}, b, amqp, nil, nil, nil, nil, slog.Default())
+
+	for limit := range len(want) + 2 {
+		var got []string
+		token := ""
+		for {
+			page, next, err := srv.listSessions(t.Context(), "", "", limit, token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range page {
+				got = append(got, s.ClientID)
+			}
+			if next == "" {
+				break
+			}
+			token = next
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("limit %d: got %v, want %v", limit, got, want)
+		}
+	}
+}
+
+// connectAMQP opens count AMQP 0.9.1 connections and returns their client IDs.
+func connectAMQP(t *testing.T, b *amqpbroker.Broker, count int) []string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	for range count {
+		go func() {
+			if conn, err := listener.Accept(); err == nil {
+				b.HandleConnection(t.Context(), conn)
+			}
+		}()
+		client, err := amqp091.Dial("amqp://guest:guest@" + listener.Addr().String() + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { client.Close() })
+	}
+	ids := b.ConnectionIDs()
+	if len(ids) != count {
+		t.Fatalf("expected %d AMQP connections, got %v", count, ids)
+	}
+	for i, id := range ids {
+		ids[i] = corebroker.PrefixedAMQP091ClientID(id)
+	}
+	return ids
 }
