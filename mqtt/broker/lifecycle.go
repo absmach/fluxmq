@@ -33,7 +33,7 @@ func (b *Broker) runSession(ctx context.Context, handler protocolHandler, s *ses
 	// no-op — it can neither write to nor disconnect the replacement connection.
 	// This replaces holding a lock across handler work, so a blocked write on a
 	// stalled old connection never prevents a takeover.
-	cc := &connCtx{Session: s, ctx: ctx, conn: conn, epoch: epoch}
+	cc := newConnCtx(ctx, s, conn, epoch)
 
 	lastActivity := time.Now()
 	lastRetryCheck := time.Now()

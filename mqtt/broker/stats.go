@@ -10,7 +10,7 @@ import (
 
 // Stats tracks detailed broker statistics.
 type Stats struct {
-	ingress [4]ingressCounter
+	ingress [ingressSourceCount]ingressCounter
 
 	startTime time.Time
 

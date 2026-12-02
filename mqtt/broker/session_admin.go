@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/absmach/fluxmq/message"
+	core "github.com/absmach/fluxmq/mqtt"
 	"github.com/absmach/fluxmq/mqtt/session"
 	"github.com/absmach/fluxmq/storage"
 )
@@ -207,10 +208,7 @@ func (b *Broker) snapshotFromLiveSession(s *session.Session) (*SessionSnapshot, 
 	info := s.Info()
 	transport := ""
 	if conn := s.Conn(); conn != nil {
-		transport = "tcp"
-		if labeled, ok := conn.(interface{ Transport() string }); ok {
-			transport = labeled.Transport()
-		}
+		transport = string(core.TransportOf(conn))
 	}
 	subs, err := b.subscriptionsForClient(s.ID, s)
 	if err != nil {

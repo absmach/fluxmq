@@ -22,11 +22,8 @@ type cancelOnCloseConnection struct {
 }
 
 // Transport preserves the listener identity through the lifetime wrapper.
-func (c *cancelOnCloseConnection) Transport() string {
-	if transport, ok := c.Connection.(interface{ Transport() string }); ok {
-		return transport.Transport()
-	}
-	return "tcp"
+func (c *cancelOnCloseConnection) Transport() core.Transport {
+	return core.TransportOf(c.Connection)
 }
 
 func (c *cancelOnCloseConnection) Close() error {
