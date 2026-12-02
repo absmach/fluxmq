@@ -35,6 +35,12 @@ type connCtx struct {
 	ctx   context.Context
 	conn  core.Connection
 	epoch uint64
+	// ingress is the publish counter for conn's transport.
+	ingress ingressSource
+}
+
+func newConnCtx(ctx context.Context, s *session.Session, conn core.Connection, epoch uint64) *connCtx {
+	return &connCtx{Session: s, ctx: ctx, conn: conn, epoch: epoch, ingress: ingressSourceOf(conn)}
 }
 
 func (c *connCtx) WritePacket(pkt packets.ControlPacket) error {

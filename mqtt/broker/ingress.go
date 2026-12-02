@@ -7,7 +7,27 @@ import (
 	"sync/atomic"
 
 	"github.com/absmach/fluxmq/message"
+	core "github.com/absmach/fluxmq/mqtt"
 )
+
+// ingressSource identifies where an application publish entered this broker.
+// The zero value is MQTT over TCP.
+type ingressSource uint8
+
+const (
+	ingressMQTT ingressSource = iota
+	ingressWebSocket
+	ingressHTTP
+	ingressCoAP
+	ingressSourceCount
+)
+
+var ingressSourceNames = [ingressSourceCount]string{
+	ingressMQTT:      "mqtt",
+	ingressWebSocket: "websocket",
+	ingressHTTP:      "http",
+	ingressCoAP:      "coap",
+}
 
 type ingressCounter struct {
 	publishes    atomic.Uint64
@@ -24,30 +44,49 @@ type IngressCounters struct {
 // IngressStats separates MQTT TCP, MQTT WebSocket and the publish-only bridges.
 // These counters are a breakdown, not additional traffic to add to broker totals.
 func (s *Stats) IngressStats() map[string]IngressCounters {
-	out := make(map[string]IngressCounters, 4)
-	for i, name := range []string{"mqtt", "websocket", "http", "coap"} {
-		out[name] = IngressCounters{Publishes: s.ingress[i].publishes.Load(), PayloadBytes: s.ingress[i].payloadBytes.Load()}
+	out := make(map[string]IngressCounters, ingressSourceCount)
+	for source, name := range ingressSourceNames {
+		counter := &s.ingress[source]
+		out[name] = IngressCounters{
+			Publishes:    counter.publishes.Load(),
+			PayloadBytes: counter.payloadBytes.Load(),
+		}
 	}
 	return out
 }
 
-func (b *Broker) recordIngress(msg *message.Envelope) {
-	index := 0
-	switch msg.BrokerMeta.Source.Protocol {
-	case message.ProtocolHTTP:
-		index = 2
-	case message.ProtocolCoAP:
-		index = 3
-	case "", message.ProtocolMQTT:
-		if s := b.sessionsMap.Get(msg.BrokerMeta.Source.ClientID); s != nil {
-			if transport, ok := s.Conn().(interface{ Transport() string }); ok && transport.Transport() == "websocket" {
-				index = 1
-			}
-		}
-	default:
-		// Other protocol brokers own their ingress counters.
-		return
+func (s *Stats) recordIngress(source ingressSource, payloadLen int) {
+	s.ingress[source].publishes.Add(1)
+	s.ingress[source].payloadBytes.Add(uint64(payloadLen))
+}
+
+// ingressSourceOf maps a client connection to its ingress counter. It is
+// resolved once per connection so the publish path does no lookup for it.
+func ingressSourceOf(conn core.Connection) ingressSource {
+	if core.TransportOf(conn) == core.TransportWebSocket {
+		return ingressWebSocket
 	}
-	b.telemetry.stats.ingress[index].publishes.Add(1)
-	b.telemetry.stats.ingress[index].payloadBytes.Add(uint64(len(msg.PayloadBytes())))
+	return ingressMQTT
+}
+
+// publishFromClient publishes a message received from an MQTT client and counts
+// it against the transport of the connection it arrived on. Like Publish, it
+// takes ownership of msg.
+func (b *Broker) publishFromClient(source ingressSource, msg *message.Envelope) error {
+	b.telemetry.stats.recordIngress(source, len(msg.PayloadBytes()))
+	return b.Publish(readLoopContext, msg)
+}
+
+// recordBridgeIngress counts publishes from the bridges that enter through
+// Publish without an MQTT connection.
+func (b *Broker) recordBridgeIngress(protocol message.Protocol, payloadLen int) {
+	switch protocol {
+	case message.ProtocolHTTP:
+		b.telemetry.stats.recordIngress(ingressHTTP, payloadLen)
+	case message.ProtocolCoAP:
+		b.telemetry.stats.recordIngress(ingressCoAP, payloadLen)
+	default:
+		// MQTT publishes are counted by publishFromClient; other protocol
+		// brokers own their ingress counters.
+	}
 }

@@ -52,16 +52,16 @@ func (b *Broker) completeInboundQoS2(s *connCtx, packetID uint16, op string) (fo
 		if err != nil {
 			return true, err
 		}
-		if b.fanOutPool == nil || !b.fanOutPool.Submit(func() { b.publishOwnedInbound(s.ID, op, owned) }) {
+		if b.fanOutPool == nil || !b.fanOutPool.Submit(func() { b.publishOwnedInbound(s.ID, s.ingress, op, owned) }) {
 			// The pool is full or absent; publishing inline keeps the message
 			// rather than dropping it to preserve asynchrony.
-			b.publishOwnedInbound(s.ID, op, owned)
+			b.publishOwnedInbound(s.ID, s.ingress, op, owned)
 		}
 		return true, nil
 	}
 
 	publish := msg.Clone()
-	if err := b.Publish(readLoopContext, publish); err != nil {
+	if err := b.publishFromClient(s.ingress, publish); err != nil {
 		b.logError(op+"_publish", err,
 			slog.String("client_id", s.ID),
 			slog.String("topic", msg.Topic))
@@ -79,10 +79,10 @@ func (b *Broker) completeInboundQoS2(s *connCtx, packetID uint16, op string) (fo
 }
 
 // publishOwnedInbound publishes a message this path already owns, consuming it.
-func (b *Broker) publishOwnedInbound(clientID, op string, owned *message.Envelope) {
+func (b *Broker) publishOwnedInbound(clientID string, source ingressSource, op string, owned *message.Envelope) {
 	// The topic is read first: Publish consumes the envelope.
 	topic := owned.Topic
-	if err := b.Publish(readLoopContext, owned); err != nil {
+	if err := b.publishFromClient(source, owned); err != nil {
 		b.logError(op+"_publish", err,
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))

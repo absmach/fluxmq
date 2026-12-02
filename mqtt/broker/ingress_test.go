@@ -8,91 +8,137 @@ import (
 	"testing"
 
 	"github.com/absmach/fluxmq/message"
+	core "github.com/absmach/fluxmq/mqtt"
+	"github.com/absmach/fluxmq/mqtt/packets"
+	v3 "github.com/absmach/fluxmq/mqtt/packets/v3"
+	v5 "github.com/absmach/fluxmq/mqtt/packets/v5"
 	"github.com/absmach/fluxmq/mqtt/session"
 	"github.com/absmach/fluxmq/storage/memory"
+	"github.com/stretchr/testify/require"
 )
 
-type ingressWebSocket struct{ mockConnection }
+const (
+	ingressTestTopic  = "metrics/test"
+	ingressTestClient = "ingress-client"
+)
 
-func (*ingressWebSocket) Transport() string { return "websocket" }
+type ingressWebSocketConn struct{ mockConnection }
 
-func TestIngressSeparatesBridgesAndWebSocketFromMQTT(t *testing.T) {
-	b := NewBroker(memory.New(), nil)
-	defer b.Close()
-	s, _, err := b.CreateSession("ws-client", 5, session.Options{CleanStart: true})
-	if err != nil {
-		t.Fatal(err)
+func (*ingressWebSocketConn) Transport() core.Transport { return core.TransportWebSocket }
+
+func newIngressClient(t *testing.T, b *Broker, clientID string, version byte, conn core.Connection) *connCtx {
+	t.Helper()
+	s, _, err := b.CreateSession(clientID, version, session.Options{CleanStart: true})
+	require.NoError(t, err)
+	ctx, bound, cancel := bindConnectionContext(context.Background(), conn)
+	t.Cleanup(cancel)
+	epoch, _ := s.ConnectWithOptions(bound, session.ConnectOptions{Version: version, ReceiveMaximum: 65535, MaxQoS: 2})
+	return newConnCtx(ctx, s, bound, epoch)
+}
+
+func publishAsClient(t *testing.T, b *Broker, cc *connCtx, version, qos byte, payload string) {
+	t.Helper()
+	header := packets.FixedHeader{PacketType: packets.PublishType, QoS: qos}
+	if version == 5 {
+		h := newV5Handler(b)
+		require.NoError(t, h.HandlePublish(cc, &v5.Publish{FixedHeader: header, TopicName: ingressTestTopic, Payload: []byte(payload), ID: 1}))
+		if qos == 2 {
+			require.NoError(t, h.HandlePubRel(cc, &v5.PubRel{ID: 1}))
+		}
+		return
 	}
-	_, conn, cancel := bindConnectionContext(context.Background(), &ingressWebSocket{})
-	defer cancel()
-	if _, err := s.Connect(conn); err != nil {
-		t.Fatal(err)
+	h := newV3Handler(b)
+	require.NoError(t, h.HandlePublish(cc, &v3.Publish{FixedHeader: header, TopicName: ingressTestTopic, Payload: []byte(payload), ID: 1}))
+	if qos == 2 {
+		require.NoError(t, h.HandlePubRel(cc, &v3.PubRel{ID: 1}))
 	}
-	for _, tc := range []struct {
-		protocol message.Protocol
-		client   string
-		payload  string
+}
+
+func TestClientPublishCountedOnceByTransport(t *testing.T) {
+	const payload = "data"
+	for name, tc := range map[string]struct {
+		version byte
+		qos     byte
 	}{
-		{message.ProtocolMQTT, "tcp-client", "tcp"},
-		{message.ProtocolMQTT, "ws-client", "websocket"},
-		{message.ProtocolHTTP, "http-client", "http"},
-		{message.ProtocolCoAP, "coap-client", "coap"},
+		"v3/qos0": {4, 0}, "v3/qos1": {4, 1}, "v3/qos2": {4, 2},
+		"v5/qos0": {5, 0}, "v5/qos1": {5, 1}, "v5/qos2": {5, 2},
 	} {
-		msg := message.New("metrics/test", []byte(tc.payload))
-		msg.BrokerMeta.Source.Protocol = tc.protocol
-		msg.BrokerMeta.Source.ClientID = tc.client
-		if err := b.Publish(context.Background(), msg); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got := b.Stats().IngressStats()
-	for name, size := range map[string]uint64{"mqtt": 3, "websocket": 9, "http": 4, "coap": 4} {
-		if got[name].Publishes != 1 || got[name].PayloadBytes != size {
-			t.Fatalf("%s: %+v", name, got[name])
-		}
-	}
-	// Local cross-protocol/cluster deliveries must not become new ingress.
-	forwarded := message.New("metrics/test", []byte("forwarded"))
-	defer message.Release(forwarded)
-	if err := b.ForwardPublish(context.Background(), forwarded); err != nil {
-		t.Fatal(err)
-	}
-	for name, counters := range b.Stats().IngressStats() {
-		if counters != got[name] {
-			t.Fatalf("forwarded publish counted as %s ingress", name)
+		for transport, conn := range map[core.Transport]core.Connection{
+			core.TransportTCP:       &mockConnection{},
+			core.TransportWebSocket: &ingressWebSocketConn{},
+		} {
+			t.Run(name+"/"+string(transport), func(t *testing.T) {
+				b := NewBroker(memory.New(), nil)
+				t.Cleanup(func() { b.Close() }) //nolint:errcheck // best-effort teardown
+
+				cc := newIngressClient(t, b, ingressTestClient, tc.version, conn)
+				publishAsClient(t, b, cc, tc.version, tc.qos, payload)
+
+				counted, other := ingressSourceNames[ingressMQTT], ingressSourceNames[ingressWebSocket]
+				if transport == core.TransportWebSocket {
+					counted, other = other, counted
+				}
+				got := b.Stats().IngressStats()
+				require.Equal(t, IngressCounters{Publishes: 1, PayloadBytes: uint64(len(payload))}, got[counted])
+				require.Zero(t, got[other])
+			})
 		}
 	}
 }
 
-func TestSessionSnapshotReportsTransportThroughConnectionWrapper(t *testing.T) {
+func TestBridgeAndForwardedPublishIngress(t *testing.T) {
 	b := NewBroker(memory.New(), nil)
-	defer b.Close()
-	s, _, err := b.CreateSession("transport-client", 5, session.Options{CleanStart: true})
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { b.Close() }) //nolint:errcheck // best-effort teardown
+
+	for _, protocol := range []message.Protocol{message.ProtocolHTTP, message.ProtocolCoAP} {
+		msg := message.New(ingressTestTopic, []byte("bridge"))
+		msg.BrokerMeta.Source.Protocol = protocol
+		require.NoError(t, b.Publish(context.Background(), msg))
 	}
-	_, ws, cancel := bindConnectionContext(context.Background(), &ingressWebSocket{})
-	defer cancel()
-	if _, err = s.Connect(ws); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := b.GetSessionSnapshot(context.Background(), s.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snap.Transport != "websocket" {
-		t.Fatalf("WebSocket reported as %q", snap.Transport)
-	}
-	_, tcp, cancelTCP := bindConnectionContext(context.Background(), &mockConnection{})
-	defer cancelTCP()
-	if _, err = s.Connect(tcp); err != nil {
-		t.Fatal(err)
-	}
-	snap, err = b.GetSessionSnapshot(context.Background(), s.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snap.Transport != "tcp" {
-		t.Fatalf("reconnect transport stale: %q", snap.Transport)
-	}
+	got := b.Stats().IngressStats()
+	require.Equal(t, map[string]IngressCounters{
+		ingressSourceNames[ingressMQTT]:      {},
+		ingressSourceNames[ingressWebSocket]: {},
+		ingressSourceNames[ingressHTTP]:      {Publishes: 1, PayloadBytes: 6},
+		ingressSourceNames[ingressCoAP]:      {Publishes: 1, PayloadBytes: 6},
+	}, got)
+
+	// Local cross-protocol/cluster deliveries must not become new ingress.
+	forwarded := message.New(ingressTestTopic, []byte("forwarded"))
+	defer message.Release(forwarded)
+	require.NoError(t, b.ForwardPublish(context.Background(), forwarded))
+	require.Equal(t, got, b.Stats().IngressStats())
+}
+
+func TestSessionSnapshotReportsCurrentTransport(t *testing.T) {
+	b := NewBroker(memory.New(), nil)
+	t.Cleanup(func() { b.Close() }) //nolint:errcheck // best-effort teardown
+
+	cc := newIngressClient(t, b, "transport-client", 5, &ingressWebSocketConn{})
+	snap, err := b.GetSessionSnapshot(context.Background(), cc.ID)
+	require.NoError(t, err)
+	require.Equal(t, string(core.TransportWebSocket), snap.Transport)
+
+	_, tcp, cancel := bindConnectionContext(context.Background(), &mockConnection{})
+	t.Cleanup(cancel)
+	_, err = cc.Connect(tcp)
+	require.NoError(t, err)
+	snap, err = b.GetSessionSnapshot(context.Background(), cc.ID)
+	require.NoError(t, err)
+	require.Equal(t, string(core.TransportTCP), snap.Transport)
+}
+
+func BenchmarkClientPublishIngress(b *testing.B) {
+	broker := createBenchBroker(b)
+	defer broker.Close()
+	payload := make([]byte, 100)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			msg := message.NewDelivery(ingressTestTopic, payload, 0, false)
+			msg.BrokerMeta.Source.ClientID = ingressTestClient
+			msg.BrokerMeta.Source.Protocol = message.ProtocolMQTT
+			broker.publishFromClient(ingressMQTT, msg) //nolint:errcheck // best-effort
+		}
+	})
 }
