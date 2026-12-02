@@ -124,7 +124,6 @@ export interface Snapshot {
   points: Record<string, Point>;
   history?: Record<string, Point[]>;
   warning: string;
-  inventory_limited: boolean;
 }
 export const number = (n: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(n);

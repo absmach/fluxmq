@@ -142,7 +142,18 @@
           transport: page === 'sessions' ? transport : 'all',
           sort: page === 'sessions' ? sort : 'client',
         }
-      : null,
+      : !routeIsDetail && page === 'overview' && scope !== 'all'
+        ? {
+            // The session mix shows the first page of the selected node.
+            kind: 'sessions',
+            node: scope,
+            q: '',
+            state: 'all',
+            protocol: 'all',
+            transport: 'all',
+            sort: 'client',
+          }
+        : null,
   );
   let inventoryKey = $derived(inventoryQuery ? JSON.stringify(inventoryQuery) : '');
   let inventoryCurrent = $derived(!!inventoryKey && inventory.key === inventoryKey);
@@ -182,19 +193,12 @@
     snapshot?.nodes.filter((n) => !n.unmonitored && (scope === 'all' || n.id === scope)) ?? [],
   );
   let sessions = $derived(
-    (page === 'sessions' && !routeIsDetail
-      ? inventoryCurrent
-        ? inventory.sessions
-        : []
-      : (snapshot?.sessions ?? [])
-    ).filter((s) => scope === 'all' || s.node_id === scope),
+    (inventoryCurrent && inventoryQuery?.kind === 'sessions' ? inventory.sessions : []).filter(
+      (s) => scope === 'all' || s.node_id === scope,
+    ),
   );
   let subscriptionInventory = $derived(
-    page === 'subscriptions' && !routeIsDetail
-      ? inventoryCurrent
-        ? inventory.subscriptions
-        : []
-      : (snapshot?.subscriptions ?? []),
+    inventoryCurrent && inventoryQuery?.kind === 'subscriptions' ? inventory.subscriptions : [],
   );
   let currentPoint = $derived(snapshot?.points[scope]);
   let points = $derived(
@@ -432,7 +436,7 @@
   }
   async function loadSession(s: Pick<Session, 'client_id' | 'node_id'>) {
     detail =
-      snapshot?.sessions.find(
+      inventory.sessions.find(
         (client) => client.client_id === s.client_id && client.node_id === s.node_id,
       ) ?? null;
     detailError = '';
@@ -1032,7 +1036,11 @@
                       <i class="legend-dot" style:background={p.color}></i>{protocolLabel(p.name)}
                     </span><strong>{p.percent.toFixed(0)}<small>%</small></strong>
                   </button>{/each}{#if protocols.length === 0}<p class="empty-inline">
-                    No sessions in this scope.
+                    {inventory.error || inventory.failed.length
+                      ? 'Sessions could not be loaded.'
+                      : inventory.ready
+                        ? 'No sessions in this scope.'
+                        : 'Loading sessions…'}
                   </p>{/if}
               </div>
             </section>{/if}

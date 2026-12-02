@@ -105,7 +105,7 @@ func TestDiagnosticsPreserveReportedAndAbsentMetrics(t *testing.T) {
 	}))
 	defer upstream.Close()
 	c := newCollector([]string{upstream.URL}, false)
-	s := c.collect(context.Background(), false)
+	s := c.collect(context.Background())
 	if len(s.Nodes) != 1 || !strings.Contains(string(s.Nodes[0].QueueMetrics), `"poison_pending":3`) || !strings.Contains(string(s.Nodes[0].ProtocolMetrics), `"failure":4`) {
 		t.Fatalf("diagnostic counters were dropped: %+v", s.Nodes)
 	}
