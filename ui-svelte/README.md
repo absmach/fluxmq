@@ -40,6 +40,11 @@ the browser cannot change the upstream destination. This console is read-only.
 It does not add authentication to the privileged Admin API: keep the console
 local or behind your existing authenticated management gateway.
 
+To keep web pages from reaching the console through DNS rebinding, it answers only
+requests for `localhost` and IP addresses. When it is served under a DNS name,
+for example behind a gateway, list that name with `-allowed-hosts` or
+`FLUXMQ_CONSOLE_ALLOWED_HOSTS` (comma-separated).
+
 ## Views and interactions
 
 - Overview: explicit cluster/node scope, per-node load comparison, message/bandwidth/connection history,

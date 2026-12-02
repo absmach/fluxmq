@@ -24,6 +24,8 @@ services:
       - "127.0.0.1:${FLUXMQ_CONSOLE_PORT:-3002}:3002"
     environment:
       FLUXMQ_NODE_URLS: ${FLUXMQ_NODE_URLS:-http://broker:8082}
+      # DNS names the console is served under, e.g. behind a gateway.
+      FLUXMQ_CONSOLE_ALLOWED_HOSTS: ${FLUXMQ_CONSOLE_ALLOWED_HOSTS:-}
     depends_on:
       broker:
         condition: service_healthy
