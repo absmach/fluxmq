@@ -687,7 +687,14 @@ func (c *Connection) openChannel(chID uint16) (refusal string) {
 	return ""
 }
 
-func (c *Connection) closeChannel(chID uint16) {
+// closeChannel retires a channel, sends reply if there is one, and frees its ID
+// for reuse. The channel stops writing before the reply goes out, because the
+// client may reuse the ID as soon as it has the reply.
+func (c *Connection) closeChannel(chID uint16, reply *codec.Frame) {
+	if ch := c.getChannel(chID); ch != nil {
+		c.retireChannel(ch, reply)
+	}
+
 	c.channelsMu.Lock()
 	ch, exists := c.channels[chID]
 	delete(c.channels, chID)
@@ -697,6 +704,16 @@ func (c *Connection) closeChannel(chID uint16) {
 		ch.cleanup()
 		c.broker.stats.DecrementChannels()
 	}
+}
+
+// retireChannel marks ch closed under writeMu, so that writeChannelFrames writes
+// nothing for it afterwards.
+func (c *Connection) retireChannel(ch *Channel, reply *codec.Frame) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	ch.closed.Store(true)
+	c.writeFramesLocked(reply) //nolint:errcheck // best-effort reply during channel close
 }
 
 func (c *Connection) getChannel(chID uint16) *Channel {
@@ -771,6 +788,25 @@ func (c *Connection) writeFrames(frames ...*codec.Frame) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
+	return c.writeFramesLocked(frames...)
+}
+
+// writeChannelFrames writes frames originated by the broker, rather than in
+// reply to the client, or returns errChannelClosed if ch is closed. The check
+// shares writeMu with the write and with retireChannel: the sender runs outside
+// the read loop, so the channel may be closed and its ID reused at any point
+// before the write.
+func (c *Connection) writeChannelFrames(ch *Channel, frames ...*codec.Frame) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	if ch.closed.Load() || ch.serverClosing.Load() {
+		return errChannelClosed
+	}
+	return c.writeFramesLocked(frames...)
+}
+
+func (c *Connection) writeFramesLocked(frames ...*codec.Frame) error {
 	for _, frame := range frames {
 		if frame == nil {
 			continue

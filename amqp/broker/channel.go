@@ -30,6 +30,9 @@ import (
 	"github.com/absmach/fluxmq/topics"
 )
 
+// errChannelClosed reports a write refused because the channel was closed.
+var errChannelClosed = errors.New("amqp channel closed")
+
 // consumer represents a Basic.Consume subscription on a channel.
 type consumer struct {
 	tag        string
@@ -181,11 +184,9 @@ func (ch *Channel) handleMethod(decoded any) error {
 		}
 		return nil
 	case *codec.ChannelClose:
-		ch.conn.writeMethod(ch.id, &codec.ChannelCloseOk{}) //nolint:errcheck // best-effort reply during channel close
-		ch.conn.closeChannel(ch.id)
-		return nil
+		return ch.handleChannelClose()
 	case *codec.ChannelCloseOk:
-		ch.conn.closeChannel(ch.id)
+		ch.conn.closeChannel(ch.id, nil)
 		return nil
 
 	// Exchange
@@ -385,6 +386,17 @@ func (ch *Channel) denyLocalMethod(decoded any, principalID string) (bool, error
 		"class_id", classID,
 		"method_id", methodID)
 	return false, ch.sendChannelClose(codec.AccessRefused, "operation not permitted for local principal", classID, methodID)
+}
+
+func (ch *Channel) handleChannelClose() error {
+	buf := bufpool.Get()
+	defer bufpool.Put(buf)
+	closeOk, err := buildMethodFrame(buf, ch.id, &codec.ChannelCloseOk{})
+	if err != nil {
+		return err
+	}
+	ch.conn.closeChannel(ch.id, closeOk)
+	return nil
 }
 
 func (ch *Channel) sendChannelClose(code uint16, text string, classID, methodID uint16) error {
@@ -955,7 +967,7 @@ func (ch *Channel) drainPending() {
 			return
 		}
 		if err := ch.sendDelivery(cons, pd.topic, pd.payload, pd.props); err != nil {
-			ch.conn.logger.Error("failed to deliver queued message", "error", err)
+			ch.logDeliveryError("failed to deliver queued message", err)
 			return
 		}
 	}
@@ -1058,7 +1070,7 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 
 	bodyFrames := buildBodyFrames(ch.id, payload, ch.conn.frameMax)
 	frames := append([]*codec.Frame{methodFrame, headerFrame}, bodyFrames...)
-	if err := ch.conn.writeFrames(frames...); err != nil {
+	if err := ch.conn.writeChannelFrames(ch, frames...); err != nil {
 		return err
 	}
 
@@ -1854,10 +1866,19 @@ func (ch *Channel) deliverMessage(topic string, payload []byte, props map[string
 		}
 
 		if err := ch.sendDelivery(cons, topic, payload, props); err != nil {
-			ch.conn.logger.Error("failed to deliver message", "error", err)
+			ch.logDeliveryError("failed to deliver message", err)
 			return
 		}
 	}
+}
+
+// logDeliveryError reports a failed delivery. Losing a race with channel close
+// is normal and is not reported.
+func (ch *Channel) logDeliveryError(msg string, err error) {
+	if errors.Is(err, errChannelClosed) {
+		return
+	}
+	ch.conn.logger.Error(msg, "error", err)
 }
 
 // consumerQueueMatches checks if a consumer's queue matches the given topic.
@@ -1954,16 +1975,23 @@ func (ch *Channel) cancelConsumerByQueue(queueName, groupID string) {
 	for _, cons := range toCancel {
 		ch.conn.releaseQueueRegistration(cons)
 		ch.conn.broker.stats.DecrementConsumers()
-		if err := ch.conn.writeMethod(ch.id, &codec.BasicCancel{
-			ConsumerTag: cons.tag,
-			NoWait:      true,
-		}); err != nil {
+		if err := ch.sendBasicCancel(cons.tag); err != nil && !errors.Is(err, errChannelClosed) {
 			ch.conn.logger.Warn("failed to send server-initiated basic.cancel",
 				slog.String("consumer_tag", cons.tag),
 				slog.String("queue", queueName),
 				slog.String("error", err.Error()))
 		}
 	}
+}
+
+func (ch *Channel) sendBasicCancel(consumerTag string) error {
+	buf := bufpool.Get()
+	defer bufpool.Put(buf)
+	cancel, err := buildMethodFrame(buf, ch.id, &codec.BasicCancel{ConsumerTag: consumerTag, NoWait: true})
+	if err != nil {
+		return err
+	}
+	return ch.conn.writeChannelFrames(ch, cancel)
 }
 
 // handleQueuePublish publishes a message to the queue manager and handles confirm mode.
