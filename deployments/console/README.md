@@ -30,7 +30,7 @@ persistent volumes. Stop the standalone deployment before switching modes:
 
 ```sh
 docker compose -f deployments/console/compose.yaml down
-docker compose -f deployments/console/compose.yaml -f deployments/console/cluster.yaml up -d --build --wait
+docker compose -f deployments/console/compose.yaml -f deployments/console/compose.cluster.yaml up -d --build --wait
 ```
 
 Node 1 uses the ports above. Nodes 2 and 3 expose Admin APIs on 19083/19084,

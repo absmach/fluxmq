@@ -24,6 +24,8 @@ updates:
   - package-ecosystem: "docker"
     directories:
       - "./ui/docker"
+      - "./ui-svelte"
+      - "./deployments/console"
       - "./deployments/docker"
     schedule:
       interval: "weekly"
@@ -37,6 +39,7 @@ updates:
   - package-ecosystem: "npm"
     directories:
       - "./ui"
+      - "./ui-svelte"
       - "./docs"
     schedule:
       interval: "weekly"
