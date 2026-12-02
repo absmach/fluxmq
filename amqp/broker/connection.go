@@ -658,28 +658,33 @@ func (c *Connection) handleMethodFrame(frame *codec.Frame) error {
 }
 
 func (c *Connection) handleChannelOpen(chID uint16) error {
+	if refusal := c.openChannel(chID); refusal != "" {
+		return c.sendConnectionClose(codec.ChannelError, refusal, 0, 0)
+	}
+	return c.writeMethod(chID, &codec.ChannelOpenOk{})
+}
+
+// openChannel registers a channel, or reports why it cannot be opened. The
+// reply is left to the caller: a peer that has stopped reading blocks the
+// write, and holding channelsMu across it would block publishers and the admin
+// inventory with it.
+func (c *Connection) openChannel(chID uint16) (refusal string) {
 	c.channelsMu.Lock()
 	defer c.channelsMu.Unlock()
 
 	if chID == 0 || chID > c.channelMax {
-		return c.sendConnectionClose(codec.ChannelError,
-			fmt.Sprintf("channel %d exceeds negotiated channel maximum %d", chID, c.channelMax), 0, 0)
+		return fmt.Sprintf("channel %d exceeds negotiated channel maximum %d", chID, c.channelMax)
 	}
 	if uint16(len(c.channels)) >= c.channelMax {
-		return c.sendConnectionClose(codec.ChannelError, "channel limit exceeded", 0, 0)
+		return "channel limit exceeded"
 	}
-
 	if _, exists := c.channels[chID]; exists {
-		return c.sendConnectionClose(codec.ChannelError,
-			fmt.Sprintf("channel %d already open", chID), 0, 0)
+		return fmt.Sprintf("channel %d already open", chID)
 	}
 
-	ch := newChannel(c, chID)
-	c.channels[chID] = ch
+	c.channels[chID] = newChannel(c, chID)
 	c.broker.stats.IncrementChannels()
-
-	openOk := &codec.ChannelOpenOk{}
-	return c.writeMethod(chID, openOk)
+	return ""
 }
 
 func (c *Connection) closeChannel(chID uint16) {
@@ -702,10 +707,17 @@ func (c *Connection) getChannel(chID uint16) *Channel {
 
 // deliverMessage delivers a message to all channels that have matching consumers.
 func (c *Connection) deliverMessage(topic string, payload []byte, props map[string]string) {
+	// Delivery writes to the socket, so it runs on a copy. The array keeps the
+	// copy off the heap for connections with a usual number of channels.
+	var inline [8]*Channel
+	channels := inline[:0]
 	c.channelsMu.RLock()
-	defer c.channelsMu.RUnlock()
-
 	for _, ch := range c.channels {
+		channels = append(channels, ch)
+	}
+	c.channelsMu.RUnlock()
+
+	for _, ch := range channels {
 		ch.deliverMessage(topic, payload, props)
 	}
 }
