@@ -86,6 +86,57 @@ func TestClientPublishCountedOnceByTransport(t *testing.T) {
 	}
 }
 
+// QoS 2 belongs to the connection that sent the PUBLISH, however often it is
+// repeated and wherever the PUBREL arrives.
+func TestQoS2IngressCountedOnAcceptance(t *testing.T) {
+	const payload = "data"
+	for name, version := range map[string]byte{"v3": 4, "v5": 5} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBroker(memory.New(), nil)
+			t.Cleanup(func() { b.Close() }) //nolint:errcheck // best-effort teardown
+			v3h, v5h := newV3Handler(b), newV5Handler(b)
+			publish := func(cc *connCtx) {
+				t.Helper()
+				header := packets.FixedHeader{PacketType: packets.PublishType, QoS: 2}
+				if version == 5 {
+					require.NoError(t, v5h.HandlePublish(cc, &v5.Publish{FixedHeader: header, TopicName: ingressTestTopic, Payload: []byte(payload), ID: 1}))
+					return
+				}
+				require.NoError(t, v3h.HandlePublish(cc, &v3.Publish{FixedHeader: header, TopicName: ingressTestTopic, Payload: []byte(payload), ID: 1}))
+			}
+			release := func(cc *connCtx) {
+				t.Helper()
+				if version == 5 {
+					require.NoError(t, v5h.HandlePubRel(cc, &v5.PubRel{ID: 1}))
+					return
+				}
+				require.NoError(t, v3h.HandlePubRel(cc, &v3.PubRel{ID: 1}))
+			}
+			requireCounted := func(want uint64) {
+				t.Helper()
+				got := b.Stats().IngressStats()
+				require.Equal(t, IngressCounters{Publishes: want, PayloadBytes: want * uint64(len(payload))}, got[ingressSourceNames[ingressWebSocket]])
+				require.Zero(t, got[ingressSourceNames[ingressMQTT]])
+			}
+
+			ws := newIngressClient(t, b, ingressTestClient, version, &ingressWebSocketConn{})
+			publish(ws)
+			requireCounted(1)
+
+			// The client resumes over TCP, repeating the PUBLISH and the PUBREL.
+			_, conn, cancel := bindConnectionContext(context.Background(), &mockConnection{})
+			t.Cleanup(cancel)
+			epoch, _ := ws.ConnectWithOptions(conn, session.ConnectOptions{Version: version, ReceiveMaximum: 65535, MaxQoS: 2})
+			tcp := newConnCtx(ws.ctx, ws.Session, conn, epoch)
+			publish(tcp)
+			release(tcp)
+			release(tcp)
+			requireCounted(1)
+			require.Equal(t, uint64(1), b.Stats().GetPublishReceived())
+		})
+	}
+}
+
 func TestBridgeAndForwardedPublishIngress(t *testing.T) {
 	b := NewBroker(memory.New(), nil)
 	t.Cleanup(func() { b.Close() }) //nolint:errcheck // best-effort teardown

@@ -348,7 +348,11 @@ func (h *v3Handler) HandlePublish(s *connCtx, pkt packets.ControlPacket) error {
 		storeMsg := newMQTTEnvelope(topic, payload, s.ID, sourceExternalID, qos, retain, props)
 		storeMsg.BrokerMeta.Delivery.PacketID = packetID
 		accepted, err := s.AddInbound(packetID, storeMsg)
-		if !accepted {
+		if accepted {
+			// Counted here, not at PUBREL, which may be repeated or may arrive
+			// on a later connection over another transport.
+			h.broker.telemetry.stats.recordIngress(s.ingress, len(payload))
+		} else {
 			message.Release(storeMsg)
 		}
 		if err != nil {

@@ -69,9 +69,9 @@ func ingressSourceOf(conn core.Connection) ingressSource {
 	return ingressMQTT
 }
 
-// publishFromClient publishes a message received from an MQTT client and counts
-// it against the transport of the connection it arrived on. Like Publish, it
-// takes ownership of msg.
+// publishFromClient publishes a QoS 0 or 1 message received from an MQTT client
+// and counts it against the transport of the connection it arrived on. QoS 2 is
+// counted when its PUBLISH is accepted. Like Publish, it takes ownership of msg.
 func (b *Broker) publishFromClient(source ingressSource, msg *message.Envelope) error {
 	b.telemetry.stats.recordIngress(source, len(msg.PayloadBytes()))
 	return b.Publish(readLoopContext, msg)
@@ -86,7 +86,7 @@ func (b *Broker) recordBridgeIngress(protocol message.Protocol, payloadLen int) 
 	case message.ProtocolCoAP:
 		b.telemetry.stats.recordIngress(ingressCoAP, payloadLen)
 	default:
-		// MQTT publishes are counted by publishFromClient; other protocol
+		// MQTT publishes are counted as they arrive from the client; other protocol
 		// brokers own their ingress counters.
 	}
 }
