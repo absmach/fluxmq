@@ -35,7 +35,7 @@ func TestDiagnosticHistoryRatesGaugesAndResets(t *testing.T) {
 	if _, ok := c.current.Points["n"].Metrics["queue.acknowledgments.ack"]; ok {
 		t.Fatal("rate bridged outage")
 	}
-	if len(c.fullLocked().History["n"]) != 5 {
+	if len(c.full().History["n"]) != 5 {
 		t.Fatal("history not replayed on connection")
 	}
 }

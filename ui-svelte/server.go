@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -161,15 +162,20 @@ func (c *collector) publish(s snapshot) {
 		}
 	}
 }
-func (c *collector) fullLocked() snapshot {
-	s := c.current
-	s.History = c.history
-	return s
-}
-func (c *collector) snapshotHandler(w http.ResponseWriter, r *http.Request) {
+
+// full returns the current snapshot with history. The history map is copied so
+// the result can be encoded and sent without the lock: a client that stops
+// reading must not block collection. Published points are never modified.
+func (c *collector) full() snapshot {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	writeJSON(w, c.fullLocked())
+	s := c.current
+	s.History = maps.Clone(c.history)
+	return s
+}
+
+func (c *collector) snapshotHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, c.full())
 }
 func (c *collector) stream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -183,7 +189,6 @@ func (c *collector) stream(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 1)
 	c.mu.Lock()
 	c.listeners[ch] = struct{}{}
-	initial, _ := json.Marshal(c.fullLocked())
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.listeners, ch); c.mu.Unlock() }()
 	send := func(data []byte) bool {
@@ -194,6 +199,10 @@ func (c *collector) stream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
+	// Encoded after the listener is registered, so no update is missed. One that
+	// is in both the initial snapshot and the channel carries the same timestamp,
+	// which the browser uses to drop the duplicate point.
+	initial, _ := json.Marshal(c.full())
 	if !send(initial) {
 		return
 	}
@@ -693,6 +702,7 @@ func handler(c *collector) http.Handler {
 }
 func main() {
 	listen := flag.String("listen", "127.0.0.1:3002", "HTTP listen address")
+	allowedHosts := flag.String("allowed-hosts", os.Getenv("FLUXMQ_CONSOLE_ALLOWED_HOSTS"), "comma-separated DNS names the console is served under, in addition to localhost and IP addresses")
 	demo := flag.Bool("demo", false, "explicitly enable simulated broker data")
 	flag.Parse()
 	raw := os.Getenv("FLUXMQ_NODE_URLS")
@@ -724,7 +734,7 @@ func main() {
 		c.publish(c.collect(ctx, true))
 	}
 	go c.run(ctx)
-	server := &http.Server{Addr: *listen, Handler: handler(c), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: *listen, Handler: hostGuard(strings.Split(*allowedHosts, ","), handler(c)), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
