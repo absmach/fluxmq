@@ -32,6 +32,7 @@ const (
 	testProtocolAMQP091  = "amqp0.9.1"
 	testFilterOrders     = "orders.*"
 	testFilterDevicesOne = "devices/one"
+	testOverviewPath     = "/api/v1/overview"
 )
 
 type testConn struct{}

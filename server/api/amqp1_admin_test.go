@@ -76,11 +76,11 @@ func TestAMQP1ClientInventoryAndStats(t *testing.T) {
 	require.Equal(t, uint64(1), stats.Connections.Current)
 	require.Equal(t, uint64(1), stats.ByProtocol.AMQP1.Connections.Current)
 	require.Equal(t, uint64(1), stats.ByProtocol.AMQP1.Sessions)
-	for _, path := range []string{"/api/v1/stats", "/api/v1/overview"} {
+	for _, path := range []string{"/api/v1/stats", testOverviewPath} {
 		rec := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		require.Equal(t, http.StatusOK, rec.Code, path)
-		if path == "/api/v1/overview" {
+		if path == testOverviewPath {
 			var overview overviewResponse
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &overview))
 			require.Equal(t, sessionSummary{Connected: 1, Total: 1}, overview.Sessions)

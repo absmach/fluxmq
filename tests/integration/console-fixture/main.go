@@ -24,12 +24,14 @@ func check(err error) {
 		log.Fatal(err)
 	}
 }
+
 func wait(t mqtt.Token) {
 	if !t.WaitTimeout(10 * time.Second) {
 		log.Fatal("MQTT operation timed out")
 	}
 	check(t.Error())
 }
+
 func main() {
 	mqttURL := flag.String("mqtt", "", "Required disposable MQTT broker URL")
 	amqpURL := flag.String("amqp", "", "Required disposable AMQP 0.9.1 broker URL")

@@ -321,7 +321,7 @@ func TestStatsIngressIncludesBridgesAndBothAMQPVersions(t *testing.T) {
 	defer a1b.Close()
 	srv := New(Config{}, b, ab, nil, nil, nil, nil, slog.Default())
 	srv.SetAMQP1Broker(a1b)
-	for _, path := range []string{"/api/v1/stats", "/api/v1/overview"} {
+	for _, path := range []string{"/api/v1/stats", testOverviewPath} {
 		rec := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {
@@ -331,7 +331,7 @@ func TestStatsIngressIncludesBridgesAndBothAMQPVersions(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
 			t.Fatal(err)
 		}
-		if path == "/api/v1/overview" {
+		if path == testOverviewPath {
 			if err := json.Unmarshal(data["stats"], &data); err != nil {
 				t.Fatal(err)
 			}

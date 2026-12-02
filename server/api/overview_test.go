@@ -53,7 +53,7 @@ func TestOverviewCombinesStatsClusterSessions(t *testing.T) {
 	}
 	srv := New(Config{}, b, nil, stub, nil, nil, nil, slog.Default())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
+	req := httptest.NewRequest(http.MethodGet, testOverviewPath, nil)
 	rec := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(rec, req)
 
@@ -98,7 +98,7 @@ func TestOverviewCombinesStatsClusterSessions(t *testing.T) {
 func TestOverviewNilBrokersReturns503(t *testing.T) {
 	srv := New(Config{}, nil, nil, nil, nil, nil, nil, slog.Default())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
+	req := httptest.NewRequest(http.MethodGet, testOverviewPath, nil)
 	rec := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(rec, req)
 
@@ -112,7 +112,7 @@ func TestOverviewRejectsPost(t *testing.T) {
 	b := mqttbroker.NewBroker(store, nil, mqttbroker.WithLogger(slog.Default()))
 	srv := New(Config{}, b, nil, nil, nil, nil, nil, slog.Default())
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/overview", nil)
+	req := httptest.NewRequest(http.MethodPost, testOverviewPath, nil)
 	rec := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(rec, req)
 
@@ -128,7 +128,7 @@ func TestOverviewIncludesAMQPConnectedSessions(t *testing.T) {
 
 	srv := New(Config{}, nil, amqp, nil, nil, nil, nil, slog.Default())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
+	req := httptest.NewRequest(http.MethodGet, testOverviewPath, nil)
 	rec := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(rec, req)
 

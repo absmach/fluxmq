@@ -31,7 +31,7 @@ func (c *clusterStub) Nodes() []cluster.NodeInfo       { return c.nodes }
 func TestStandaloneClusterPreservesMetadata(t *testing.T) {
 	b := mqttbroker.NewBroker(memory.New(), nil, mqttbroker.WithLogger(slog.Default()))
 	srv := New(Config{}, b, nil, cluster.NewNoopCluster("standalone-test"), nil, nil, nil, slog.Default())
-	for _, path := range []string{"/api/v1/cluster", "/api/v1/overview"} {
+	for _, path := range []string{"/api/v1/cluster", testOverviewPath} {
 		rec := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		var response struct {
