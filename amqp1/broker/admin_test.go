@@ -5,6 +5,7 @@ package broker
 
 import (
 	"context"
+	"net"
 	"sync"
 	"testing"
 
@@ -44,6 +45,43 @@ func TestConnectionSnapshotsTrackReceiverLifecycle(t *testing.T) {
 	require.Empty(t, b.ConnectionSnapshots())
 	_, ok = b.ConnectionSnapshot("client")
 	require.False(t, ok)
+}
+
+func TestFailedHandshakeDoesNotChangeConnectionCounts(t *testing.T) {
+	b := New(nil, nil, nil)
+	client, server := net.Pipe()
+	require.NoError(t, client.Close())
+	b.HandleConnection(context.Background(), server)
+	require.Zero(t, b.GetStats().GetCurrentConnections())
+	require.Zero(t, b.GetStats().GetDisconnections())
+}
+
+const stalledAddress = "stalled/topic"
+
+func TestDeliveryToStalledPeerDoesNotBlockInventory(t *testing.T) {
+	b := New(nil, nil, nil)
+	client, server := net.Pipe()
+	t.Cleanup(func() { client.Close() })
+	c := newConnection(context.Background(), b, server)
+	c.containerID = "stalled"
+	s := newSession(c, 0, 0, 16)
+	s.remoteIncomingWindow = 10
+	c.sessions[0] = s
+	b.registerConnection(c.containerID, c)
+	l := newLink(s, &performatives.Attach{Name: "receiver", Role: true, Source: &performatives.Source{Address: stalledAddress}})
+	l.credit = 1
+	s.links[0] = l
+
+	go c.deliverMessage(stalledAddress, []byte("payload"), nil, 0)
+	// The pipe has no buffer, so reading one byte proves the write has started
+	// and leaves it blocked on the rest of the frame.
+	_, err := client.Read(make([]byte, 1))
+	require.NoError(t, err)
+
+	require.True(t, c.sessionsMu.TryLock(), "session table locked during delivery")
+	c.sessionsMu.Unlock()
+	require.True(t, s.linksMu.TryLock(), "link table locked during delivery")
+	s.linksMu.Unlock()
 }
 
 func TestConnectionSnapshotConcurrentLinkChanges(t *testing.T) {

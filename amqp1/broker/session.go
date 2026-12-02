@@ -350,27 +350,34 @@ func (s *Session) cleanup() {
 	}
 }
 
-// deliverToMatchingLinks delivers a message to all receiver links that match the topic.
-func (s *Session) deliverToMatchingLinks(topic string, payload []byte, props map[string]string, qos byte) {
+// matchingSenders appends the links that deliver topic to dst. Delivery writes
+// to the socket, so callers send without holding linksMu: a peer that has
+// stopped reading must not block the admin inventory.
+func (s *Session) matchingSenders(dst []*Link, topic string) []*Link {
 	s.linksMu.RLock()
 	defer s.linksMu.RUnlock()
 
 	for _, link := range s.links {
 		if link.isSender && topics.TopicMatch(link.address, topic) {
-			link.sendMessage(topic, payload, props, qos)
+			dst = append(dst, link)
 		}
+	}
+	return dst
+}
+
+// deliverToMatchingLinks delivers a message to all receiver links that match the topic.
+func (s *Session) deliverToMatchingLinks(topic string, payload []byte, props map[string]string, qos byte) {
+	var inline [8]*Link
+	for _, link := range s.matchingSenders(inline[:0], topic) {
+		link.sendMessage(topic, payload, props, qos)
 	}
 }
 
 // deliverAMQPMessageToLinks delivers a pre-built AMQP message to matching links.
 func (s *Session) deliverAMQPMessageToLinks(topic string, msg any, qos byte) {
-	s.linksMu.RLock()
-	defer s.linksMu.RUnlock()
-
-	for _, link := range s.links {
-		if link.isSender && topics.TopicMatch(link.address, topic) {
-			link.sendAMQPMessage(msg, qos)
-		}
+	var inline [8]*Link
+	for _, link := range s.matchingSenders(inline[:0], topic) {
+		link.sendAMQPMessage(msg, qos)
 	}
 }
 

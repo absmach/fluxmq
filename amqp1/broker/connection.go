@@ -25,6 +25,7 @@ type Connection struct {
 	conn         *amqpconn.Connection
 	containerID  string
 	openedAt     time.Time
+	registered   bool // set once OPEN completes; only run's goroutine uses it
 	maxFrameSize uint32
 	channelMax   uint16
 	idleTimeout  time.Duration
@@ -121,6 +122,7 @@ func (c *Connection) run() error {
 	}
 
 	c.broker.registerConnection(c.containerID, c)
+	c.registered = true
 	c.broker.stats.IncrementConnections()
 	if m := c.broker.metrics; m != nil {
 		m.RecordConnection()
@@ -358,25 +360,49 @@ func (c *Connection) processFrames() error {
 }
 
 func (c *Connection) handleBegin(ch uint16, begin *performatives.Begin) error {
+	s, refusal := c.openSession(ch, begin)
+	if refusal != nil {
+		return c.sendClose(refusal)
+	}
+
+	// Send Begin response with our actual window state
+	_, inWin, nextOut, outWin := s.sessionFlowState()
+	resp := &performatives.Begin{
+		RemoteChannel:  &ch,
+		NextOutgoingID: nextOut,
+		IncomingWindow: inWin,
+		OutgoingWindow: outWin,
+		HandleMax:      s.handleMax,
+	}
+	body, err := resp.Encode()
+	if err != nil {
+		return err
+	}
+	return c.conn.WritePerformative(s.localCh, body)
+}
+
+// openSession registers a session, or reports why it cannot be opened. The
+// reply is left to the caller so that sessionsMu is never held across a write.
+func (c *Connection) openSession(ch uint16, begin *performatives.Begin) (*Session, *performatives.Error) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
 
 	// Check channel limit
 	if uint16(len(c.sessions)) >= c.channelMax {
 		c.logger.Warn("channel limit exceeded", "channel", ch, "max", c.channelMax)
-		return c.sendClose(&performatives.Error{
+		return nil, &performatives.Error{
 			Condition:   performatives.ErrResourceLimitExceeded,
 			Description: "channel limit exceeded",
-		})
+		}
 	}
 
 	// Reject duplicate channel
 	if _, exists := c.sessions[ch]; exists {
 		c.logger.Warn("duplicate channel", "channel", ch)
-		return c.sendClose(&performatives.Error{
+		return nil, &performatives.Error{
 			Condition:   performatives.ErrFramingError,
 			Description: fmt.Sprintf("channel %d already in use", ch),
-		})
+		}
 	}
 
 	localCh := c.nextCh
@@ -395,21 +421,7 @@ func (c *Connection) handleBegin(ch uint16, begin *performatives.Begin) error {
 	if m := c.broker.metrics; m != nil {
 		m.RecordSessionOpened()
 	}
-
-	// Send Begin response with our actual window state
-	_, inWin, nextOut, outWin := s.sessionFlowState()
-	resp := &performatives.Begin{
-		RemoteChannel:  &ch,
-		NextOutgoingID: nextOut,
-		IncomingWindow: inWin,
-		OutgoingWindow: outWin,
-		HandleMax:      handleMax,
-	}
-	body, err := resp.Encode()
-	if err != nil {
-		return err
-	}
-	return c.conn.WritePerformative(localCh, body)
+	return s, nil
 }
 
 // sendClose sends a Close frame with an optional error and signals shutdown.
@@ -500,11 +512,14 @@ func (c *Connection) cleanup() {
 	if c.cancel != nil {
 		c.cancel()
 	}
-	c.broker.stats.DecrementConnections()
-	if m := c.broker.metrics; m != nil {
-		m.RecordDisconnection()
+	// A connection that failed before OPEN was never counted or registered.
+	if c.registered {
+		c.broker.stats.DecrementConnections()
+		if m := c.broker.metrics; m != nil {
+			m.RecordDisconnection()
+		}
+		c.broker.unregisterConnection(c.containerID)
 	}
-	c.broker.unregisterConnection(c.containerID)
 
 	c.sessionsMu.Lock()
 	sessions := make([]*Session, 0, len(c.sessions))
@@ -524,20 +539,28 @@ func (c *Connection) cleanup() {
 
 // deliverMessage delivers a pub/sub message to the appropriate receiver link.
 func (c *Connection) deliverMessage(topic string, payload []byte, props map[string]string, qos byte) {
-	c.sessionsMu.RLock()
-	defer c.sessionsMu.RUnlock()
-
-	for _, s := range c.sessions {
+	var inline [4]*Session
+	for _, s := range c.appendSessions(inline[:0]) {
 		s.deliverToMatchingLinks(topic, payload, props, qos)
 	}
 }
 
 // deliverAMQPMessage delivers a pre-built AMQP message to receiver links matching the topic.
 func (c *Connection) deliverAMQPMessage(topic string, msg any, qos byte) {
+	var inline [4]*Session
+	for _, s := range c.appendSessions(inline[:0]) {
+		s.deliverAMQPMessageToLinks(topic, msg, qos)
+	}
+}
+
+// appendSessions appends the open sessions to dst, so that delivery can write
+// to the socket without holding sessionsMu.
+func (c *Connection) appendSessions(dst []*Session) []*Session {
 	c.sessionsMu.RLock()
 	defer c.sessionsMu.RUnlock()
 
 	for _, s := range c.sessions {
-		s.deliverAMQPMessageToLinks(topic, msg, qos)
+		dst = append(dst, s)
 	}
+	return dst
 }
