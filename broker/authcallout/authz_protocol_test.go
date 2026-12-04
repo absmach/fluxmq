@@ -64,11 +64,7 @@ func authzCalls() []authzCall {
 	}
 	publishOver := func(protocol string) func(context.Context, broker.Authorizer) bool {
 		return func(ctx context.Context, a broker.Authorizer) bool {
-			pa, ok := a.(broker.ProtocolPublishAuthorizer)
-			if !ok {
-				return false
-			}
-			return pa.CanPublishForProtocol(ctx, testExternalID, testPublishTopic, protocol)
+			return a.CanPublish(broker.WithIngressProtocol(ctx, protocol), testExternalID, testPublishTopic)
 		}
 	}
 	return []authzCall{

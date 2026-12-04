@@ -298,16 +298,6 @@ func (b *Broker) CanPublish(ctx context.Context, clientID, topic string) bool {
 	return b.auth.CanPublish(ctx, clientID, topic)
 }
 
-// CanPublishForProtocol checks publish authorization for a request that a
-// bridge accepted over protocol, one of the HookProtocol constants, and
-// publishes through this broker. Returns true when authz is not configured.
-func (b *Broker) CanPublishForProtocol(ctx context.Context, clientID, topic, protocol string) bool {
-	if b.auth == nil {
-		return true
-	}
-	return b.auth.CanPublishForProtocol(ctx, clientID, topic, protocol)
-}
-
 // CanSubscribe checks subscribe authorization for a client/filter pair.
 // Returns true when authz is not configured.
 func (b *Broker) CanSubscribe(ctx context.Context, clientID, filter string) bool {

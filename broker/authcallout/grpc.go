@@ -16,9 +16,8 @@ import (
 )
 
 var (
-	_ broker.Authenticator             = (*GRPCClient)(nil)
-	_ broker.Authorizer                = (*GRPCClient)(nil)
-	_ broker.ProtocolPublishAuthorizer = (*GRPCClient)(nil)
+	_ broker.Authenticator = (*GRPCClient)(nil)
+	_ broker.Authorizer    = (*GRPCClient)(nil)
 )
 
 // GRPCClient implements broker.Authenticator and broker.Authorizer by calling
@@ -84,18 +83,12 @@ func (c *GRPCClient) Authenticate(ctx context.Context, clientID, username, secre
 
 // CanPublish calls the remote AuthService.Authorize RPC for publish.
 func (c *GRPCClient) CanPublish(ctx context.Context, clientID string, topic string) bool {
-	return c.authorize(ctx, clientID, topic, authv1.Action_ACTION_PUBLISH, c.Protocol)
-}
-
-// CanPublishForProtocol calls the remote AuthService.Authorize RPC for a
-// publish that arrived over protocol rather than the client's own protocol.
-func (c *GRPCClient) CanPublishForProtocol(ctx context.Context, clientID, topic, protocol string) bool {
-	return c.authorize(ctx, clientID, topic, authv1.Action_ACTION_PUBLISH, protocolFromName(protocol))
+	return c.authorize(ctx, clientID, topic, authv1.Action_ACTION_PUBLISH, c.requestProtocol(ctx))
 }
 
 // CanSubscribe calls the remote AuthService.Authorize RPC for subscribe.
 func (c *GRPCClient) CanSubscribe(ctx context.Context, clientID string, filter string) bool {
-	return c.authorize(ctx, clientID, filter, authv1.Action_ACTION_SUBSCRIBE, c.Protocol)
+	return c.authorize(ctx, clientID, filter, authv1.Action_ACTION_SUBSCRIBE, c.requestProtocol(ctx))
 }
 
 func (c *GRPCClient) authorize(ctx context.Context, externalID, topic string, action authv1.Action, protocol Protocol) bool {

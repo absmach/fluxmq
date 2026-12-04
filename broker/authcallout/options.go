@@ -98,6 +98,15 @@ func protocolFromName(name string) Protocol {
 	}
 }
 
+// requestProtocol is the protocol an authorization reports: the ingress
+// protocol recorded on ctx by a bridge, or else the client's own.
+func (o *Options) requestProtocol(ctx context.Context) Protocol {
+	if name, ok := broker.IngressProtocol(ctx); ok {
+		return protocolFromName(name)
+	}
+	return o.Protocol
+}
+
 // WithProtocol sets the protocol identifier sent in authentication and
 // authorization requests.
 func WithProtocol(p Protocol) Option {

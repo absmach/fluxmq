@@ -44,6 +44,12 @@ literal and may begin with `$share/` too. Brokers older than the field send no
 protocol; treat that as a literal name. An HTTP authorizer that rejects unknown
 JSON members must accept `protocol` before the broker is upgraded.
 
+Upgrade such an authorizer on every replica before the brokers. Until a broker
+is upgraded it sends no protocol, so the authorizer denies MQTT shared
+subscriptions from it. An authorizer that unwraps `$share/` without checking
+the protocol keeps granting an AMQP name by a channel the broker never opens,
+whichever broker version is in front of it.
+
 ### Per-Protocol Auth
 
 By default, all protocols require auth when `auth.external.url` is set. The

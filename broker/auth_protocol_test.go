@@ -19,94 +19,70 @@ type publishCall struct {
 	protocol string
 }
 
-// legacyAuthorizer implements only the frozen Authorizer interface.
-type legacyAuthorizer struct {
+// ingressRecorder implements only the frozen Authorizer interface and records
+// the ingress protocol, if any, each publish carried.
+type ingressRecorder struct {
 	mu    sync.Mutex
 	calls []publishCall
 }
 
-func (a *legacyAuthorizer) CanPublish(_ context.Context, clientID, topic string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.calls = append(a.calls, publishCall{clientID: clientID, topic: topic})
-	return true
-}
-
-func (a *legacyAuthorizer) CanSubscribe(context.Context, string, string) bool { return true }
-
-// protocolAuthorizer also implements ProtocolPublishAuthorizer.
-type protocolAuthorizer struct {
-	legacyAuthorizer
-}
-
-func (a *protocolAuthorizer) CanPublishForProtocol(_ context.Context, clientID, topic, protocol string) bool {
+func (a *ingressRecorder) CanPublish(ctx context.Context, clientID, topic string) bool {
+	protocol, _ := IngressProtocol(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls = append(a.calls, publishCall{clientID: clientID, topic: topic, protocol: protocol})
 	return true
 }
 
-func TestAuthEngineCanPublishForProtocol(t *testing.T) {
+func (a *ingressRecorder) CanSubscribe(context.Context, string, string) bool { return true }
+
+func TestIngressProtocolContext(t *testing.T) {
+	_, ok := IngressProtocol(context.Background())
+	assert.False(t, ok, "a plain context carries no ingress protocol")
+
+	protocol, ok := IngressProtocol(WithIngressProtocol(context.Background(), HookProtocolCoAP))
+	assert.True(t, ok)
+	assert.Equal(t, HookProtocolCoAP, protocol)
+}
+
+// A bridge's protocol rides on the context through the ordinary CanPublish,
+// so an existing authorizer gets the same identity and topic as before.
+func TestAuthEngineCanPublishCarriesIngressProtocol(t *testing.T) {
 	const topic = "m/ws/c/ch"
+	authz := &ingressRecorder{}
+	engine := NewAuthEngine(nil, authz)
+	engine.SetExternalID(testDeviceID, testExternalID)
 
-	t.Run("no authorizer allows", func(t *testing.T) {
-		assert.True(t, NewAuthEngine(nil, nil).CanPublishForProtocol(context.Background(), testDeviceID, topic, HookProtocolHTTP))
-	})
+	require.True(t, engine.CanPublish(context.Background(), testDeviceID, topic))
+	require.True(t, engine.CanPublish(WithIngressProtocol(context.Background(), HookProtocolHTTP), testDeviceID, topic))
 
-	t.Run("legacy authorizer sees what CanPublish sends", func(t *testing.T) {
-		authz := &legacyAuthorizer{}
-		engine := NewAuthEngine(nil, authz)
-		engine.SetExternalID(testDeviceID, testExternalID)
-
-		require.True(t, engine.CanPublish(context.Background(), testDeviceID, topic))
-		require.True(t, engine.CanPublishForProtocol(context.Background(), testDeviceID, topic, HookProtocolHTTP))
-
-		require.Len(t, authz.calls, 2)
-		assert.Equal(t, authz.calls[0], authz.calls[1])
-		assert.Equal(t, publishCall{clientID: testExternalID, topic: topic}, authz.calls[1])
-	})
-
-	t.Run("capability receives protocol and resolved identity", func(t *testing.T) {
-		authz := &protocolAuthorizer{}
-		engine := NewAuthEngine(nil, authz)
-		engine.SetExternalID(testDeviceID, testExternalID)
-
-		require.True(t, engine.CanPublishForProtocol(context.Background(), testDeviceID, topic, HookProtocolCoAP))
-
-		assert.Equal(t, []publishCall{{clientID: testExternalID, topic: topic, protocol: HookProtocolCoAP}}, authz.calls)
-	})
+	assert.Equal(t, []publishCall{
+		{clientID: testExternalID, topic: topic},
+		{clientID: testExternalID, topic: topic, protocol: HookProtocolHTTP},
+	}, authz.calls)
 }
 
 // HTTP, CoAP, and MQTT publishes share one engine and one authorizer. Each
-// request's protocol travels with that request, so interleaved calls cannot
+// request's protocol travels on its own context, so interleaved calls cannot
 // pick up another caller's protocol.
-func TestAuthEngineCanPublishForProtocolInterleaved(t *testing.T) {
-	authz := &protocolAuthorizer{}
+func TestAuthEngineIngressProtocolInterleaved(t *testing.T) {
+	authz := &ingressRecorder{}
 	engine := NewAuthEngine(nil, authz)
-	callers := map[string]func(ctx context.Context, topic string) bool{
-		HookProtocolHTTP: func(ctx context.Context, topic string) bool {
-			return engine.CanPublishForProtocol(ctx, testDeviceID, topic, HookProtocolHTTP)
-		},
-		HookProtocolCoAP: func(ctx context.Context, topic string) bool {
-			return engine.CanPublishForProtocol(ctx, testDeviceID, topic, HookProtocolCoAP)
-		},
-		HookProtocolMQTT: func(ctx context.Context, topic string) bool {
-			return engine.CanPublishForProtocol(ctx, testDeviceID, topic, HookProtocolMQTT)
-		},
-	}
+	protocols := []string{HookProtocolHTTP, HookProtocolCoAP, HookProtocolMQTT}
 
 	const perCaller = 200
 	var wg sync.WaitGroup
-	for protocol, call := range callers {
+	for _, protocol := range protocols {
 		wg.Go(func() {
+			ctx := WithIngressProtocol(context.Background(), protocol)
 			for range perCaller {
-				call(context.Background(), protocol)
+				engine.CanPublish(ctx, testDeviceID, protocol)
 			}
 		})
 	}
 	wg.Wait()
 
-	require.Len(t, authz.calls, perCaller*len(callers))
+	require.Len(t, authz.calls, perCaller*len(protocols))
 	for _, c := range authz.calls {
 		assert.Equal(t, c.topic, c.protocol, "a request reached the authorizer with another caller's protocol")
 	}

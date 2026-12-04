@@ -269,7 +269,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 	}
 	topic, payload, props = hookReq.Topic, hookReq.Payload, hookReq.Properties
 	externalID = hookReq.ExternalID
-	if !s.broker.CanPublishForProtocol(r.Context(), clientID, topic, corebroker.HookProtocolCoAP) {
+	if !s.broker.CanPublish(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolCoAP), clientID, topic) {
 		s.logger.Warn("coap_publish_forbidden",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))

@@ -19,23 +19,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// protocolRecorder records the protocol each publish was authorized for; a
-// publish authorized through plain CanPublish records an empty protocol.
+// protocolRecorder records the ingress protocol each publish carried; a
+// publish without one records an empty protocol.
 type protocolRecorder struct {
 	protocols []string
 }
 
-func (r *protocolRecorder) CanPublish(context.Context, string, string) bool {
-	r.protocols = append(r.protocols, "")
+func (r *protocolRecorder) CanPublish(ctx context.Context, _, _ string) bool {
+	protocol, _ := corebroker.IngressProtocol(ctx)
+	r.protocols = append(r.protocols, protocol)
 	return true
 }
 
 func (r *protocolRecorder) CanSubscribe(context.Context, string, string) bool { return true }
-
-func (r *protocolRecorder) CanPublishForProtocol(_ context.Context, _, _, protocol string) bool {
-	r.protocols = append(r.protocols, protocol)
-	return true
-}
 
 // The HTTP bridge publishes through the MQTT broker and its MQTT authorizer,
 // but the authorizer must be told the request came over HTTP.

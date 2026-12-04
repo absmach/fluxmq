@@ -18,9 +18,8 @@ import (
 )
 
 var (
-	_ broker.Authenticator             = (*HTTPClient)(nil)
-	_ broker.Authorizer                = (*HTTPClient)(nil)
-	_ broker.ProtocolPublishAuthorizer = (*HTTPClient)(nil)
+	_ broker.Authenticator = (*HTTPClient)(nil)
+	_ broker.Authorizer    = (*HTTPClient)(nil)
 )
 
 type authnRequest struct {
@@ -113,18 +112,12 @@ func (c *HTTPClient) Authenticate(ctx context.Context, clientID, username, secre
 
 // CanPublish calls the remote auth service's authorize endpoint for publish.
 func (c *HTTPClient) CanPublish(ctx context.Context, clientID string, topic string) bool {
-	return c.authorize(ctx, clientID, topic, "publish", c.Protocol)
-}
-
-// CanPublishForProtocol calls the remote auth service's authorize endpoint for
-// a publish that arrived over protocol rather than the client's own protocol.
-func (c *HTTPClient) CanPublishForProtocol(ctx context.Context, clientID, topic, protocol string) bool {
-	return c.authorize(ctx, clientID, topic, "publish", protocolFromName(protocol))
+	return c.authorize(ctx, clientID, topic, "publish", c.requestProtocol(ctx))
 }
 
 // CanSubscribe calls the remote auth service's authorize endpoint for subscribe.
 func (c *HTTPClient) CanSubscribe(ctx context.Context, clientID string, filter string) bool {
-	return c.authorize(ctx, clientID, filter, "subscribe", c.Protocol)
+	return c.authorize(ctx, clientID, filter, "subscribe", c.requestProtocol(ctx))
 }
 
 func (c *HTTPClient) authorize(ctx context.Context, externalID, topic, action string, protocol Protocol) bool {

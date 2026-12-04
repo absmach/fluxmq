@@ -46,13 +46,22 @@ type Authorizer interface {
 	CanSubscribe(ctx context.Context, clientID string, filter string) bool
 }
 
-// ProtocolPublishAuthorizer is an optional Authorizer capability for a
-// transport that publishes through another protocol's authorizer, as the HTTP
-// and CoAP bridges publish through the MQTT broker. It reports the protocol
-// the request arrived over, one of the HookProtocol constants, so the
-// authorizer is not told it was the other protocol.
-type ProtocolPublishAuthorizer interface {
-	CanPublishForProtocol(ctx context.Context, clientID, topic, protocol string) bool
+type ingressProtocolKey struct{}
+
+// WithIngressProtocol records on ctx the protocol a request arrived over, one
+// of the HookProtocol constants. A transport that authorizes through another
+// protocol's engine, as the HTTP and CoAP bridges do through the MQTT broker,
+// sets it so an authorizer that reports protocols names the right one. The
+// decision still goes through the Authorizer's own methods, so an authorizer
+// that wraps another keeps applying its policy.
+func WithIngressProtocol(ctx context.Context, protocol string) context.Context {
+	return context.WithValue(ctx, ingressProtocolKey{}, protocol)
+}
+
+// IngressProtocol returns the protocol recorded by WithIngressProtocol.
+func IngressProtocol(ctx context.Context) (string, bool) {
+	protocol, ok := ctx.Value(ingressProtocolKey{}).(string)
+	return protocol, ok
 }
 
 // AuthEngineOption configures an AuthEngine.
@@ -145,21 +154,6 @@ func (e *AuthEngine) CanPublish(ctx context.Context, clientID, topic string) boo
 		return true
 	}
 	return e.authz.CanPublish(ctx, e.resolveID(clientID), topic)
-}
-
-// CanPublishForProtocol checks publish authorization for a request that
-// arrived over protocol, resolving the client's identity as CanPublish does.
-// An authorizer without the ProtocolPublishAuthorizer capability is asked
-// through CanPublish.
-func (e *AuthEngine) CanPublishForProtocol(ctx context.Context, clientID, topic, protocol string) bool {
-	if e.authz == nil {
-		return true
-	}
-	id := e.resolveID(clientID)
-	if pa, ok := e.authz.(ProtocolPublishAuthorizer); ok {
-		return pa.CanPublishForProtocol(ctx, id, topic, protocol)
-	}
-	return e.authz.CanPublish(ctx, id, topic)
 }
 
 // CanSubscribe checks if a client is authorized to subscribe to a topic filter.
