@@ -8,7 +8,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
+	coapnet "github.com/plgd-dev/go-coap/v3/net"
 	"github.com/plgd-dev/go-coap/v3/udp"
 	udpclient "github.com/plgd-dev/go-coap/v3/udp/client"
 	"github.com/stretchr/testify/assert"
@@ -73,48 +73,27 @@ func TestUDPPanickingHandlerRepliesInternalError(t *testing.T) {
 	assert.Equal(t, "internal error", string(body))
 }
 
-// startUDPServer runs server on a free local port until the test ends and
-// returns a client connected to it once it answers.
+// startUDPServer serves server on a local port until the test ends and
+// returns a client connected to it. The socket is bound before the client
+// sends anything, so early requests queue in the kernel instead of being
+// refused; a refusal closes the go-coap client for good.
 func startUDPServer(t *testing.T, server *Server) *udpclient.Conn {
 	t.Helper()
-	server.config.Address = freeUDPAddr(t)
+	conn, err := coapnet.NewListenUDP("udp", "127.0.0.1:0")
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- server.Listen(ctx) }()
+	go func() { done <- server.serveUDP(ctx, conn) }()
 	t.Cleanup(func() {
 		cancel()
-		assert.NoError(t, <-done, "listen")
+		assert.NoError(t, <-done, "serve")
 	})
 
-	cc, err := udp.Dial(server.config.Address)
+	cc, err := udp.Dial(conn.LocalAddr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cc.Close() })
-
-	waitUDPReady(t, cc, done)
 	return cc
-}
-
-// waitUDPReady retries a health check until the listener, which starts
-// asynchronously, answers. It fails at once if Listen returns first.
-func waitUDPReady(t *testing.T, cc *udpclient.Conn, done chan error) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			done <- err // leave it for the cleanup
-			require.FailNow(t, "listener stopped before answering", "listen: %v", err)
-		default:
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		_, err := cc.Get(ctx, "/health")
-		cancel()
-		if err == nil {
-			return
-		}
-		require.True(t, time.Now().Before(deadline), "listener never answered: %v", err)
-	}
 }
 
 func doUDP(t *testing.T, cc *udpclient.Conn, msgType message.Type, code codes.Code, path string, body []byte) *pool.Message {
@@ -136,14 +115,11 @@ func doUDP(t *testing.T, cc *udpclient.Conn, msgType message.Type, code codes.Co
 
 	resp, err := cc.Do(req)
 	require.NoError(t, err, "no matched response")
+	if msgType == message.Confirmable {
+		// A separate response after an empty ACK also completes Do; the
+		// reply must ride on the ACK itself.
+		assert.Equal(t, message.Acknowledgement, resp.Type(), "response not piggybacked on the ACK")
+		assert.Equal(t, req.MessageID(), resp.MessageID(), "ACK does not carry the request's message ID")
+	}
 	return resp
-}
-
-func freeUDPAddr(t *testing.T) string {
-	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := pc.LocalAddr().String()
-	require.NoError(t, pc.Close())
-	return addr
 }

@@ -115,7 +115,12 @@ func (s *Server) listenUDP(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create UDP listener: %w", err)
 	}
+	return s.serveUDP(ctx, conn)
+}
 
+// serveUDP serves CoAP on conn, which is already bound, until ctx is
+// cancelled.
+func (s *Server) serveUDP(ctx context.Context, conn *net.UDPConn) error {
 	server := udp.NewServer(options.WithMux(s.mux))
 
 	errCh := make(chan error, 1)
@@ -125,7 +130,7 @@ func (s *Server) listenUDP(ctx context.Context) error {
 		}
 	}()
 
-	s.logger.Info("coap_udp_server_started", slog.String("addr", s.config.Address))
+	s.logger.Info("coap_udp_server_started", slog.String("addr", conn.LocalAddr().String()))
 
 	select {
 	case err := <-errCh:
