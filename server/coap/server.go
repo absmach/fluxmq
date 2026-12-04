@@ -6,6 +6,7 @@ package coap
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -17,7 +18,9 @@ import (
 	"github.com/absmach/fluxmq/mqtt/broker"
 	piondtls "github.com/pion/dtls/v3"
 	"github.com/plgd-dev/go-coap/v3/dtls"
+	coapmsg "github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
+	"github.com/plgd-dev/go-coap/v3/message/noresponse"
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/net"
 	"github.com/plgd-dev/go-coap/v3/options"
@@ -179,7 +182,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 	path, err := r.Options().Path()
 	if err != nil {
 		s.logger.Warn("coap_publish_path_error", slog.String("error", err.Error()))
-		s.sendResponse(w, r, codes.BadRequest, "invalid path")
+		s.sendResponse(w, codes.BadRequest, "invalid path")
 		return
 	}
 
@@ -197,31 +200,31 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 	switch {
 	case path == "/mqtt/publish" || path == publishPrefix:
 		s.logger.Warn("coap_publish_missing_topic")
-		s.sendResponse(w, r, codes.BadRequest, "topic is required in path")
+		s.sendResponse(w, codes.BadRequest, "topic is required in path")
 		return
 	case strings.HasPrefix(path, publishPrefix):
 		// Legacy path: /mqtt/publish/<topic>
 		path = "/" + strings.TrimPrefix(path, publishPrefix)
 	case path == healthPath:
 		s.logger.Warn("coap_publish_invalid_path", slog.String("path", path))
-		s.sendResponse(w, r, codes.BadRequest, "invalid path")
+		s.sendResponse(w, codes.BadRequest, "invalid path")
 		return
 	case path == reservedMQTT || strings.HasPrefix(path, reservedMQTT+"/"):
 		s.logger.Warn("coap_publish_invalid_path", slog.String("path", path))
-		s.sendResponse(w, r, codes.BadRequest, "invalid path")
+		s.sendResponse(w, codes.BadRequest, "invalid path")
 		return
 	}
 
 	topic := strings.TrimPrefix(path, "/")
 	if topic == "" {
 		s.logger.Warn("coap_publish_missing_topic")
-		s.sendResponse(w, r, codes.BadRequest, "topic is required in path")
+		s.sendResponse(w, codes.BadRequest, "topic is required in path")
 		return
 	}
 	payload, err := r.ReadBody()
 	if err != nil {
 		s.logger.Warn("coap_publish_read_body_error", slog.String("error", err.Error()))
-		s.sendResponse(w, r, codes.BadRequest, fmt.Sprintf("failed to read body: %v", err))
+		s.sendResponse(w, codes.BadRequest, "failed to read body")
 		return
 	}
 
@@ -238,7 +241,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 		s.logger.Warn("coap_publish_auth_failed",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))
-		s.sendResponse(w, r, codes.Unauthorized, "unauthorized")
+		s.sendResponse(w, codes.Unauthorized, "unauthorized")
 		return
 	}
 	var props map[string]string
@@ -256,7 +259,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 		s.logger.Warn("coap_publish_hook_denied",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))
-		s.sendResponse(w, r, codes.Forbidden, "forbidden")
+		s.sendResponse(w, codes.Forbidden, "forbidden")
 		return
 	}
 	topic, payload, props = hookReq.Topic, hookReq.Payload, hookReq.Properties
@@ -265,7 +268,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 		s.logger.Warn("coap_publish_forbidden",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))
-		s.sendResponse(w, r, codes.Forbidden, "forbidden")
+		s.sendResponse(w, codes.Forbidden, "forbidden")
 		return
 	}
 
@@ -283,20 +286,24 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 
 	if err := s.broker.Publish(r.Context(), msg); err != nil {
 		s.logger.Error("coap_publish_failed", slog.String("error", err.Error()))
-		s.sendResponse(w, r, codes.InternalServerError, fmt.Sprintf("publish failed: %v", err))
+		s.sendResponse(w, codes.InternalServerError, "publish failed")
 		return
 	}
 
-	s.sendResponse(w, r, codes.Changed, "ok")
+	s.sendResponse(w, codes.Changed, "ok")
 }
 
 func (s *Server) handleHealth(w mux.ResponseWriter, r *mux.Message) {
-	s.sendResponse(w, r, codes.Content, "healthy")
+	s.sendResponse(w, codes.Content, "healthy")
 }
 
 // guarded wraps a CoAP mux handler with panic recovery. The go-coap library
 // dispatches requests on its own worker goroutines; a panic in our handler
 // would otherwise propagate up and could crash the server.
+//
+// A handler that panics replies 5.00. Without a response set, go-coap answers
+// a confirmable request with an empty ACK, which promises a separate response
+// that never comes, so the client waits out its own timeout.
 func (s *Server) guarded(h func(mux.ResponseWriter, *mux.Message)) func(mux.ResponseWriter, *mux.Message) {
 	return func(w mux.ResponseWriter, r *mux.Message) {
 		remote := ""
@@ -306,16 +313,31 @@ func (s *Server) guarded(h func(mux.ResponseWriter, *mux.Message)) func(mux.Resp
 			}
 		}
 		defer connguard.Recover(s.logger, "coap", remote)
+		returned := false
+		defer func() {
+			if !returned {
+				s.sendResponse(w, codes.InternalServerError, "internal error")
+			}
+		}()
 		h(w, r)
+		returned = true
 	}
 }
 
-func (s *Server) sendResponse(w mux.ResponseWriter, r *mux.Message, code codes.Code, body string) {
-	resp := w.Conn().AcquireMessage(r.Context())
-	defer w.Conn().ReleaseMessage(resp)
-	resp.SetCode(code)
-	resp.SetBody(bytes.NewReader([]byte(body)))
-	if err := w.Conn().WriteMessage(resp); err != nil {
-		s.logger.Error("coap_send_response_error", slog.String("error", err.Error()))
+// sendResponse sets the reply to the request being handled. go-coap sends it
+// once the handler returns, pairing it with the request: it copies the token,
+// and over UDP piggybacks it on the ACK of a confirmable request. A message
+// written directly to the connection carries neither, so clients cannot match
+// it and confirmable requests time out.
+//
+// A client may decline a class of responses with the No-Response option
+// (RFC 7967). go-coap then refuses the response and still acknowledges a
+// confirmable request with an empty ACK; that is the client's choice, not an
+// error.
+func (s *Server) sendResponse(w mux.ResponseWriter, code codes.Code, body string) {
+	err := w.SetResponse(code, coapmsg.TextPlain, bytes.NewReader([]byte(body)))
+	if err == nil || errors.Is(err, noresponse.ErrMessageNotInterested) {
+		return
 	}
+	s.logger.Error("coap_send_response_error", slog.String("error", err.Error()))
 }

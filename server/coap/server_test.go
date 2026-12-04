@@ -6,6 +6,7 @@ package coap
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,6 +21,7 @@ import (
 	piondtls "github.com/pion/dtls/v3"
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
+	"github.com/plgd-dev/go-coap/v3/message/noresponse"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/stretchr/testify/assert"
@@ -27,8 +29,8 @@ import (
 )
 
 type stubConn struct {
-	last *pool.Message
-	done chan struct{}
+	written *pool.Message
+	done    chan struct{}
 }
 
 type normalizingHookProvider struct {
@@ -98,7 +100,7 @@ func (c *stubConn) Context() context.Context {
 }
 func (c *stubConn) SetContextValue(key any, val any) {}
 func (c *stubConn) WriteMessage(req *pool.Message) error {
-	c.last = req
+	c.written = req
 	return nil
 }
 func (c *stubConn) Do(req *pool.Message) (*pool.Message, error) { return nil, nil }
@@ -135,16 +137,27 @@ func (c *stubConn) NewDeleteRequest(ctx context.Context, path string, opts ...me
 	return nil, nil
 }
 
+// stubResponseWriter records the response a handler sets, apart from anything
+// written straight to the connection, and applies the request's No-Response
+// option the way go-coap's writer does.
 type stubResponseWriter struct {
-	conn *stubConn
-	msg  *pool.Message
+	conn       *stubConn
+	msg        *pool.Message
+	resp       *pool.Message
+	noResponse *uint32
 }
 
 func (w *stubResponseWriter) SetResponse(code codes.Code, contentFormat message.MediaType, d io.ReadSeeker, opts ...message.Option) error {
+	if w.noResponse != nil {
+		if err := noresponse.IsNoResponseCode(code, *w.noResponse); err != nil {
+			return err
+		}
+	}
 	resp := w.conn.AcquireMessage(context.Background())
 	resp.SetCode(code)
+	resp.SetContentFormat(contentFormat)
 	resp.SetBody(d)
-	w.conn.last = resp
+	w.resp = resp
 	return nil
 }
 
@@ -203,135 +216,134 @@ func TestConfig_TLSConfig(t *testing.T) {
 	}
 }
 
+const testTopicPath = "/test/topic"
+
+func newTestBroker(t *testing.T) *broker.Broker {
+	t.Helper()
+	b := broker.NewBroker(memory.New(), cluster.NewNoopCluster("test-node"), broker.WithLogger(slog.Default()), broker.WithStats(broker.NewStats()))
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+func newRequest(path string, body []byte) *mux.Message {
+	msg := pool.NewMessage(context.Background())
+	msg.MustSetPath(path)
+	if body != nil {
+		msg.SetBody(bytes.NewReader(body))
+	}
+	return &mux.Message{Message: msg}
+}
+
+// serveStub runs h and returns the response it set. A handler must set its
+// reply on the writer: a message written straight to the connection is not
+// paired with the request, so the client never matches it.
+func serveStub(t *testing.T, w *stubResponseWriter, h func(mux.ResponseWriter, *mux.Message), req *mux.Message) *pool.Message {
+	t.Helper()
+	h(w, req)
+	require.Nil(t, w.conn.written, "handler wrote to the connection instead of setting the response")
+	return w.resp
+}
+
+func requireResponse(t *testing.T, resp *pool.Message, code codes.Code, body string) {
+	t.Helper()
+	require.NotNil(t, resp, "expected a response")
+	assert.Equal(t, code, resp.Code())
+	got, err := resp.ReadBody()
+	require.NoError(t, err)
+	assert.Equal(t, body, string(got))
+}
+
 func TestHandleHealth(t *testing.T) {
-	store := memory.New()
-	cl := cluster.NewNoopCluster("test-node")
-	stats := broker.NewStats()
-	b := broker.NewBroker(store, cl, broker.WithLogger(slog.Default()), broker.WithStats(stats))
-	defer b.Close()
+	server := New(Config{}, newTestBroker(t), slog.Default())
+	w := &stubResponseWriter{conn: newStubConn()}
 
-	server := New(Config{}, b, slog.Default())
-	conn := newStubConn()
-	writer := &stubResponseWriter{conn: conn}
+	resp := serveStub(t, w, server.handleHealth, newRequest("/health", nil))
 
-	req := &mux.Message{Message: pool.NewMessage(context.Background())}
-	server.handleHealth(writer, req)
-
-	if conn.last == nil {
-		t.Fatal("expected response message")
-	}
-	if conn.last.Code() != codes.Content {
-		t.Fatalf("expected code %v, got %v", codes.Content, conn.last.Code())
-	}
-	body, err := conn.last.ReadBody()
-	if err != nil {
-		t.Fatalf("failed to read body: %v", err)
-	}
-	if string(body) != "healthy" {
-		t.Fatalf("expected body %q, got %q", "healthy", string(body))
-	}
+	requireResponse(t, resp, codes.Content, "healthy")
 }
 
 func TestHandlePublish(t *testing.T) {
-	store := memory.New()
-	cl := cluster.NewNoopCluster("test-node")
-	stats := broker.NewStats()
-	b := broker.NewBroker(store, cl, broker.WithLogger(slog.Default()), broker.WithStats(stats))
-	defer b.Close()
+	server := New(Config{}, newTestBroker(t), slog.Default())
 
-	server := New(Config{}, b, slog.Default())
+	cases := []struct {
+		name     string
+		path     string
+		body     []byte
+		wantCode codes.Code
+		wantBody string
+	}{
+		{name: "legacy path/missing topic", path: "/mqtt/publish", wantCode: codes.BadRequest, wantBody: "topic is required in path"},
+		{name: "legacy path/ok", path: "/mqtt/publish/test/topic", body: []byte("payload"), wantCode: codes.Changed, wantBody: "ok"},
+		{name: "topic path/ok", path: testTopicPath, body: []byte("payload"), wantCode: codes.Changed, wantBody: "ok"},
+		{name: "reserved mqtt path", path: "/mqtt/other", body: []byte("payload"), wantCode: codes.BadRequest, wantBody: "invalid path"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &stubResponseWriter{conn: newStubConn()}
 
-	t.Run("missing topic", func(t *testing.T) {
-		conn := newStubConn()
-		writer := &stubResponseWriter{conn: conn}
+			resp := serveStub(t, w, server.handlePublish, newRequest(tc.path, tc.body))
 
-		reqMsg := pool.NewMessage(context.Background())
-		reqMsg.MustSetPath("/mqtt/publish")
-		req := &mux.Message{Message: reqMsg}
+			requireResponse(t, resp, tc.wantCode, tc.wantBody)
+		})
+	}
+}
 
-		server.handlePublish(writer, req)
+type failingQueueManager struct {
+	corebroker.QueueManager
+	err error
+}
 
-		if conn.last == nil {
-			t.Fatal("expected response message")
-		}
-		if conn.last.Code() != codes.BadRequest {
-			t.Fatalf("expected code %v, got %v", codes.BadRequest, conn.last.Code())
-		}
-	})
+func (q *failingQueueManager) Start(context.Context) error { return nil }
+func (q *failingQueueManager) Stop() error                 { return nil }
+func (q *failingQueueManager) Publish(context.Context, *coremessage.Envelope) error {
+	return q.err
+}
 
-	t.Run("non-mqtt path ok", func(t *testing.T) {
-		conn := newStubConn()
-		writer := &stubResponseWriter{conn: conn}
+// The reply to an unauthenticated UDP peer must not carry broker internals;
+// the cause belongs in the server log.
+func TestHandlePublishHidesPublishError(t *testing.T) {
+	b := newTestBroker(t)
+	require.NoError(t, b.SetQueueManager(&failingQueueManager{err: errors.New("append to /var/lib/fluxmq/queues/orders: disk full")}))
+	var logs bytes.Buffer
+	server := New(Config{}, b, slog.New(slog.NewTextHandler(&logs, nil)))
+	w := &stubResponseWriter{conn: newStubConn()}
 
-		reqMsg := pool.NewMessage(context.Background())
-		reqMsg.MustSetPath("/test/topic")
-		reqMsg.SetBody(bytes.NewReader([]byte("payload")))
-		req := &mux.Message{Message: reqMsg}
+	resp := serveStub(t, w, server.handlePublish, newRequest("/$queue/orders", []byte("payload")))
 
-		server.handlePublish(writer, req)
+	requireResponse(t, resp, codes.InternalServerError, "publish failed")
+	assert.Contains(t, logs.String(), "disk full")
+}
 
-		if conn.last == nil {
-			t.Fatal("expected response message")
-		}
-		if conn.last.Code() != codes.Changed {
-			t.Fatalf("expected code %v, got %v", codes.Changed, conn.last.Code())
-		}
-	})
+// A client may decline a class of responses with the No-Response option
+// (RFC 7967). Honouring that is not a server error.
+func TestSendResponseHonoursNoResponse(t *testing.T) {
+	cases := []struct {
+		name       string
+		noResponse uint32
+		wantResp   bool
+	}{
+		{name: "suppress 2xx/health reply dropped", noResponse: 2, wantResp: false},
+		{name: "suppress 4xx/health reply sent", noResponse: 8, wantResp: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}))
+			server := New(Config{}, newTestBroker(t), logger)
+			w := &stubResponseWriter{conn: newStubConn(), noResponse: &tc.noResponse}
 
-	t.Run("reserved mqtt path", func(t *testing.T) {
-		conn := newStubConn()
-		writer := &stubResponseWriter{conn: conn}
+			resp := serveStub(t, w, server.handleHealth, newRequest("/health", nil))
 
-		reqMsg := pool.NewMessage(context.Background())
-		reqMsg.MustSetPath("/mqtt/other")
-		reqMsg.SetBody(bytes.NewReader([]byte("payload")))
-		req := &mux.Message{Message: reqMsg}
-
-		server.handlePublish(writer, req)
-
-		if conn.last == nil {
-			t.Fatal("expected response message")
-		}
-		if conn.last.Code() != codes.BadRequest {
-			t.Fatalf("expected code %v, got %v", codes.BadRequest, conn.last.Code())
-		}
-	})
-
-	t.Run("ok", func(t *testing.T) {
-		conn := newStubConn()
-		writer := &stubResponseWriter{conn: conn}
-
-		reqMsg := pool.NewMessage(context.Background())
-		reqMsg.MustSetPath("/mqtt/publish/test/topic")
-		reqMsg.SetBody(bytes.NewReader([]byte("payload")))
-		req := &mux.Message{Message: reqMsg}
-
-		server.handlePublish(writer, req)
-
-		if conn.last == nil {
-			t.Fatal("expected response message")
-		}
-		if conn.last.Code() != codes.Changed {
-			t.Fatalf("expected code %v, got %v", codes.Changed, conn.last.Code())
-		}
-		body, err := conn.last.ReadBody()
-		if err != nil {
-			t.Fatalf("failed to read body: %v", err)
-		}
-		if string(body) != "ok" {
-			t.Fatalf("expected body %q, got %q", "ok", string(body))
-		}
-	})
+			assert.Equal(t, tc.wantResp, resp != nil)
+			assert.Empty(t, logs.String())
+		})
+	}
 }
 
 func TestHandlePublishUsesHookTopic(t *testing.T) {
 	aliasTopic := "m/d1/c/ch1/messages"
 	canonicalTopic := "m/26ad5c3f-cd91-4ff0-9685-0c3115643174/c/cdc8f55f-0c54-4a9f-b4aa-8c69d4a8ce15/messages"
-	store := memory.New()
-	cl := cluster.NewNoopCluster("test-node")
-	stats := broker.NewStats()
-	b := broker.NewBroker(store, cl, broker.WithLogger(slog.Default()), broker.WithStats(stats))
-	defer b.Close()
+	b := newTestBroker(t)
 	b.SetAuthEngine(corebroker.NewAuthEngine(nil, nil))
 	b.SetBlockingHooks(corebroker.NewBlockingHookEngine(&normalizingHookProvider{
 		aliasTopic:     aliasTopic,
@@ -339,20 +351,14 @@ func TestHandlePublishUsesHookTopic(t *testing.T) {
 	}, corebroker.HookFailDeny, nil, nil, nil))
 	hook := &publishHook{}
 	b.SetEventHook(hook)
-
 	server := New(Config{}, b, slog.Default())
-	conn := newStubConn()
-	writer := &stubResponseWriter{conn: conn}
-	reqMsg := pool.NewMessage(context.Background())
-	reqMsg.MustSetPath("/mqtt/publish/" + aliasTopic)
-	reqMsg.SetBody(bytes.NewReader([]byte("payload")))
+	w := &stubResponseWriter{conn: newStubConn()}
 
-	server.handlePublish(writer, &mux.Message{Message: reqMsg})
+	resp := serveStub(t, w, server.handlePublish, newRequest("/mqtt/publish/"+aliasTopic, []byte("payload")))
 
-	require.NotNil(t, conn.last)
-	require.Equal(t, codes.Changed, conn.last.Code())
-	require.Equal(t, canonicalTopic, hook.topic)
-	require.Equal(t, []byte("payload"), hook.payload)
+	requireResponse(t, resp, codes.Changed, "ok")
+	assert.Equal(t, canonicalTopic, hook.topic)
+	assert.Equal(t, []byte("payload"), hook.payload)
 }
 
 func TestBuildPublishMessage(t *testing.T) {
