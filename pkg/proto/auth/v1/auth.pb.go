@@ -393,10 +393,16 @@ type AuthzReq struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// External identity returned from AuthnRes.id.
 	ExternalId string `protobuf:"bytes,1,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	// Raw topic or topic filter from the publish/subscribe operation.
+	// Raw topic or topic filter from the publish/subscribe operation, after
+	// any blocking-hook rewrite. An MQTT shared subscription keeps its
+	// "$share/<group>/" prefix; use protocol to tell it from a literal name.
 	Topic string `protobuf:"bytes,2,opt,name=topic,proto3" json:"topic,omitempty"`
 	// The action being requested.
-	Action        Action `protobuf:"varint,3,opt,name=action,proto3,enum=broker.auth.v1.Action" json:"action,omitempty"`
+	Action Action `protobuf:"varint,3,opt,name=action,proto3,enum=broker.auth.v1.Action" json:"action,omitempty"`
+	// Protocol the operation arrived over. Unspecified from brokers older than
+	// this field: an authorizer must then treat topic as a literal name and
+	// must not unwrap a "$share/" prefix.
+	Protocol      Protocol `protobuf:"varint,4,opt,name=protocol,proto3,enum=broker.auth.v1.Protocol" json:"protocol,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -450,6 +456,13 @@ func (x *AuthzReq) GetAction() Action {
 		return x.Action
 	}
 	return Action_ACTION_UNSPECIFIED
+}
+
+func (x *AuthzReq) GetProtocol() Protocol {
+	if x != nil {
+		return x.Protocol
+	}
+	return Protocol_PROTOCOL_UNSPECIFIED
 }
 
 type AuthzRes struct {
@@ -795,12 +808,13 @@ const file_auth_v1_auth_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1f\n" +
 	"\vreason_code\x18\x03 \x01(\rR\n" +
 	"reasonCode\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"q\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xa7\x01\n" +
 	"\bAuthzReq\x12\x1f\n" +
 	"\vexternal_id\x18\x01 \x01(\tR\n" +
 	"externalId\x12\x14\n" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\x12.\n" +
-	"\x06action\x18\x03 \x01(\x0e2\x16.broker.auth.v1.ActionR\x06action\"c\n" +
+	"\x06action\x18\x03 \x01(\x0e2\x16.broker.auth.v1.ActionR\x06action\x124\n" +
+	"\bprotocol\x18\x04 \x01(\x0e2\x18.broker.auth.v1.ProtocolR\bprotocol\"c\n" +
 	"\bAuthzRes\x12\x1e\n" +
 	"\n" +
 	"authorized\x18\x01 \x01(\bR\n" +
@@ -910,22 +924,23 @@ var file_auth_v1_auth_proto_goTypes = []any{
 var file_auth_v1_auth_proto_depIdxs = []int32{
 	0,  // 0: broker.auth.v1.AuthnReq.protocol:type_name -> broker.auth.v1.Protocol
 	1,  // 1: broker.auth.v1.AuthzReq.action:type_name -> broker.auth.v1.Action
-	2,  // 2: broker.auth.v1.HookReq.hook:type_name -> broker.auth.v1.HookType
-	0,  // 3: broker.auth.v1.HookReq.protocol:type_name -> broker.auth.v1.Protocol
-	10, // 4: broker.auth.v1.HookReq.properties:type_name -> broker.auth.v1.HookReq.PropertiesEntry
-	3,  // 5: broker.auth.v1.HookRes.result:type_name -> broker.auth.v1.HookResult
-	11, // 6: broker.auth.v1.HookRes.properties:type_name -> broker.auth.v1.HookRes.PropertiesEntry
-	4,  // 7: broker.auth.v1.AuthService.Authenticate:input_type -> broker.auth.v1.AuthnReq
-	6,  // 8: broker.auth.v1.AuthService.Authorize:input_type -> broker.auth.v1.AuthzReq
-	8,  // 9: broker.auth.v1.HookService.Handle:input_type -> broker.auth.v1.HookReq
-	5,  // 10: broker.auth.v1.AuthService.Authenticate:output_type -> broker.auth.v1.AuthnRes
-	7,  // 11: broker.auth.v1.AuthService.Authorize:output_type -> broker.auth.v1.AuthzRes
-	9,  // 12: broker.auth.v1.HookService.Handle:output_type -> broker.auth.v1.HookRes
-	10, // [10:13] is the sub-list for method output_type
-	7,  // [7:10] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	0,  // 2: broker.auth.v1.AuthzReq.protocol:type_name -> broker.auth.v1.Protocol
+	2,  // 3: broker.auth.v1.HookReq.hook:type_name -> broker.auth.v1.HookType
+	0,  // 4: broker.auth.v1.HookReq.protocol:type_name -> broker.auth.v1.Protocol
+	10, // 5: broker.auth.v1.HookReq.properties:type_name -> broker.auth.v1.HookReq.PropertiesEntry
+	3,  // 6: broker.auth.v1.HookRes.result:type_name -> broker.auth.v1.HookResult
+	11, // 7: broker.auth.v1.HookRes.properties:type_name -> broker.auth.v1.HookRes.PropertiesEntry
+	4,  // 8: broker.auth.v1.AuthService.Authenticate:input_type -> broker.auth.v1.AuthnReq
+	6,  // 9: broker.auth.v1.AuthService.Authorize:input_type -> broker.auth.v1.AuthzReq
+	8,  // 10: broker.auth.v1.HookService.Handle:input_type -> broker.auth.v1.HookReq
+	5,  // 11: broker.auth.v1.AuthService.Authenticate:output_type -> broker.auth.v1.AuthnRes
+	7,  // 12: broker.auth.v1.AuthService.Authorize:output_type -> broker.auth.v1.AuthzRes
+	9,  // 13: broker.auth.v1.HookService.Handle:output_type -> broker.auth.v1.HookRes
+	11, // [11:14] is the sub-list for method output_type
+	8,  // [8:11] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_auth_v1_auth_proto_init() }
