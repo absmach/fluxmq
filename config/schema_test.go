@@ -481,7 +481,7 @@ func TestDocumentedConfigsLoad(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && filepath.Ext(path) == ".md" {
+		if ext := filepath.Ext(path); !d.IsDir() && (ext == ".md" || ext == ".mdx") {
 			files = append(files, path)
 		}
 		return nil

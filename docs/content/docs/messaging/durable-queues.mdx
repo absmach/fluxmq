@@ -785,8 +785,13 @@ In clustered deployments, queue behavior depends on `cluster.raft.*`:
 
 ### Enabling replication per queue
 
-Replication is configured per queue under `queues[].replication`.
+Replication is configured per queue under `queues[].replication`. It requires
+`cluster.enabled` and `cluster.raft.enabled`; a queue that asks for replication
+without them fails at startup. An enabled cluster also requires TLS on its
+transport unless `cluster.allow_insecure: true` is set, which is meant for
+development only.
 
+{/* fluxmq:config-skip: one queue's replication block; it needs a full, secured cluster section to load */}
 ```yaml
 queues:
   - name: "orders"
