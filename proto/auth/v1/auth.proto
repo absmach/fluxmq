@@ -72,10 +72,16 @@ message AuthnRes {
 message AuthzReq {
   // External identity returned from AuthnRes.id.
   string external_id = 1;
-  // Raw topic or topic filter from the publish/subscribe operation.
+  // Raw topic or topic filter from the publish/subscribe operation, after
+  // any blocking-hook rewrite. An MQTT shared subscription keeps its
+  // "$share/<group>/" prefix; use protocol to tell it from a literal name.
   string topic = 2;
   // The action being requested.
   Action action = 3;
+  // Protocol the operation arrived over. Unspecified from brokers older than
+  // this field: an authorizer must then treat topic as a literal name and
+  // must not unwrap a "$share/" prefix.
+  Protocol protocol = 4;
 }
 
 enum Action {

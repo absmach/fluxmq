@@ -33,6 +33,23 @@ configuration; deployments that require mTLS must terminate it in a sidecar
 or proxy. Plain HTTP is suitable only for a loopback hop already protected by
 that mesh, never for cross-host traffic.
 
+Authorization requests carry the external identity, the action, the topic or
+filter after any blocking-hook rewrite, and the protocol the operation arrived
+over (`protocol` in the gRPC `AuthzReq`; over HTTP a `protocol` member of
+`mqtt`, `amqp_1_0`, `amqp_0_9_1`, `http`, or `coap`). The topic is passed as
+the client named it. An MQTT shared subscription keeps its `$share/<group>/`
+prefix, so an authorizer that grants it by the inner filter must unwrap the
+prefix only when the protocol is MQTT: AMQP addresses and queue names are
+literal and may begin with `$share/` too. Brokers older than the field send no
+protocol; treat that as a literal name. An HTTP authorizer that rejects unknown
+JSON members must accept `protocol` before the broker is upgraded.
+
+Upgrade such an authorizer on every replica before the brokers. Until a broker
+is upgraded it sends no protocol, so the authorizer denies MQTT shared
+subscriptions from it. An authorizer that unwraps `$share/` without checking
+the protocol keeps granting an AMQP name by a channel the broker never opens,
+whichever broker version is in front of it.
+
 ### Per-Protocol Auth
 
 By default, all protocols require auth when `auth.external.url` is set. The

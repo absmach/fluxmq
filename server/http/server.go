@@ -351,7 +351,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, topic string, p
 	}
 	topic, payload, qos, retain, props = hookReq.Topic, hookReq.Payload, hookReq.QoS, hookReq.Retain, hookReq.Properties
 	externalID = hookReq.ExternalID
-	if !s.broker.CanPublish(r.Context(), clientID, topic) {
+	if !s.broker.CanPublish(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolHTTP), clientID, topic) {
 		s.logger.Warn("http_publish_forbidden",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))

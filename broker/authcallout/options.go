@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/absmach/fluxmq/broker"
 	authv1 "github.com/absmach/fluxmq/pkg/proto/auth/v1"
 	"github.com/sony/gobreaker"
 )
@@ -32,6 +33,8 @@ const (
 	ProtocolMQTT        = authv1.Protocol_PROTOCOL_MQTT
 	ProtocolAMQP10      = authv1.Protocol_PROTOCOL_AMQP_1_0
 	ProtocolAMQP091     = authv1.Protocol_PROTOCOL_AMQP_0_9_1
+	ProtocolHTTP        = authv1.Protocol_PROTOCOL_HTTP
+	ProtocolCoAP        = authv1.Protocol_PROTOCOL_COAP
 )
 
 // Options holds configuration shared by all callout transports.
@@ -75,7 +78,37 @@ func WithCircuitBreaker(cb *gobreaker.CircuitBreaker) Option {
 	}
 }
 
-// WithProtocol sets the protocol identifier sent in authentication requests.
+// protocolFromName maps a broker protocol name, one of the
+// broker.HookProtocol constants, to the callout protocol. An unknown name is
+// unspecified, which authorizers treat as a literal name.
+func protocolFromName(name string) Protocol {
+	switch name {
+	case broker.HookProtocolMQTT:
+		return ProtocolMQTT
+	case broker.HookProtocolAMQP10:
+		return ProtocolAMQP10
+	case broker.HookProtocolAMQP091:
+		return ProtocolAMQP091
+	case broker.HookProtocolHTTP:
+		return ProtocolHTTP
+	case broker.HookProtocolCoAP:
+		return ProtocolCoAP
+	default:
+		return ProtocolUnspecified
+	}
+}
+
+// requestProtocol is the protocol an authorization reports: the ingress
+// protocol recorded on ctx by a bridge, or else the client's own.
+func (o *Options) requestProtocol(ctx context.Context) Protocol {
+	if name, ok := broker.IngressProtocol(ctx); ok {
+		return protocolFromName(name)
+	}
+	return o.Protocol
+}
+
+// WithProtocol sets the protocol identifier sent in authentication and
+// authorization requests.
 func WithProtocol(p Protocol) Option {
 	return func(o *Options) {
 		o.Protocol = p

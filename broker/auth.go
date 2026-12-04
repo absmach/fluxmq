@@ -46,6 +46,24 @@ type Authorizer interface {
 	CanSubscribe(ctx context.Context, clientID string, filter string) bool
 }
 
+type ingressProtocolKey struct{}
+
+// WithIngressProtocol records on ctx the protocol a request arrived over, one
+// of the HookProtocol constants. A transport that authorizes through another
+// protocol's engine, as the HTTP and CoAP bridges do through the MQTT broker,
+// sets it so an authorizer that reports protocols names the right one. The
+// decision still goes through the Authorizer's own methods, so an authorizer
+// that wraps another keeps applying its policy.
+func WithIngressProtocol(ctx context.Context, protocol string) context.Context {
+	return context.WithValue(ctx, ingressProtocolKey{}, protocol)
+}
+
+// IngressProtocol returns the protocol recorded by WithIngressProtocol.
+func IngressProtocol(ctx context.Context) (string, bool) {
+	protocol, ok := ctx.Value(ingressProtocolKey{}).(string)
+	return protocol, ok
+}
+
 // AuthEngineOption configures an AuthEngine.
 type AuthEngineOption func(*authEngineOptions)
 

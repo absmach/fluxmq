@@ -340,6 +340,35 @@ func TestSendResponseHonoursNoResponse(t *testing.T) {
 	}
 }
 
+// protocolRecorder records the ingress protocol each publish carried; a
+// publish without one records an empty protocol.
+type protocolRecorder struct {
+	protocols []string
+}
+
+func (r *protocolRecorder) CanPublish(ctx context.Context, _, _ string) bool {
+	protocol, _ := corebroker.IngressProtocol(ctx)
+	r.protocols = append(r.protocols, protocol)
+	return true
+}
+
+func (r *protocolRecorder) CanSubscribe(context.Context, string, string) bool { return true }
+
+// The CoAP bridge publishes through the MQTT broker and its MQTT authorizer,
+// but the authorizer must be told the request came over CoAP.
+func TestHandlePublishIsAuthorizedAsCoAP(t *testing.T) {
+	b := newTestBroker(t)
+	authz := &protocolRecorder{}
+	b.SetAuthEngine(corebroker.NewAuthEngine(nil, authz))
+	server := New(Config{}, b, slog.Default())
+	w := &stubResponseWriter{conn: newStubConn()}
+
+	resp := serveStub(t, w, server.handlePublish, newRequest(testTopicPath, []byte("payload")))
+
+	requireResponse(t, resp, codes.Changed, "ok")
+	assert.Equal(t, []string{corebroker.HookProtocolCoAP}, authz.protocols)
+}
+
 func TestHandlePublishUsesHookTopic(t *testing.T) {
 	aliasTopic := "m/d1/c/ch1/messages"
 	canonicalTopic := "m/26ad5c3f-cd91-4ff0-9685-0c3115643174/c/cdc8f55f-0c54-4a9f-b4aa-8c69d4a8ce15/messages"
