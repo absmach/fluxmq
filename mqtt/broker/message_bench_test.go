@@ -18,7 +18,6 @@ import (
 	"github.com/absmach/fluxmq/mqtt/session"
 	payloadbuf "github.com/absmach/fluxmq/payload"
 	"github.com/absmach/fluxmq/storage"
-	"github.com/absmach/fluxmq/storage/messages"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,14 +91,14 @@ func BenchmarkMessagePublish_QoS1(b *testing.B) {
 	broker := createBenchBroker(b)
 	defer broker.Close()
 
-	sub, conn := createAckingBenchSession(b, broker, "subscriber")
-	broker.subscribe(sub, testTopic, 1, storage.SubscribeOptions{}) //nolint:errcheck // test setup
+	sub := createAckingBenchSubscriber(b, broker, "subscriber")
+	broker.subscribe(sub.Session, testTopic, 1, storage.SubscribeOptions{}) //nolint:errcheck // test setup
 	payload := benchPayload(1024)
 
 	b.ReportAllocs()
 
 	for b.Loop() {
-		if err := publishAndAck(broker, sub, conn, payload, 1); err != nil {
+		if err := publishAndAck(broker, sub, payload, 1); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -110,14 +109,14 @@ func BenchmarkMessagePublish_QoS2(b *testing.B) {
 	broker := createBenchBroker(b)
 	defer broker.Close()
 
-	sub, conn := createAckingBenchSession(b, broker, "subscriber")
-	broker.subscribe(sub, testTopic, 2, storage.SubscribeOptions{}) //nolint:errcheck // test setup
+	sub := createAckingBenchSubscriber(b, broker, "subscriber")
+	broker.subscribe(sub.Session, testTopic, 2, storage.SubscribeOptions{}) //nolint:errcheck // test setup
 	payload := benchPayload(1024)
 
 	b.ReportAllocs()
 
 	for b.Loop() {
-		if err := publishAndAck(broker, sub, conn, payload, 2); err != nil {
+		if err := publishAndAck(broker, sub, payload, 2); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -486,18 +485,38 @@ func createBenchBroker(tb testing.TB) *Broker {
 
 func createBenchSession(tb testing.TB, broker *Broker, clientID string) *session.Session {
 	tb.Helper()
-	return connectBenchSession(tb, broker, clientID, &mockBenchConn{clientID: clientID})
+	s, _ := connectBenchSession(tb, broker, clientID, &mockBenchConn{clientID: clientID})
+	return s
 }
 
-// createAckingBenchSession creates a connected subscriber whose connection
-// records each PUBLISH it is handed, so the caller can acknowledge it.
-func createAckingBenchSession(tb testing.TB, broker *Broker, clientID string) (*session.Session, *ackingBenchConn) {
+// benchSubscriber is a connected subscriber that acknowledges deliveries
+// through the v5 handlers, as a client's acknowledgements would arrive.
+type benchSubscriber struct {
+	*connCtx
+	conn    *ackingBenchConn
+	handler *v5Handler
+
+	// Reused per acknowledgement so the client side adds no allocations.
+	pubAck  v5.PubAck
+	pubRec  v5.PubRec
+	pubComp v5.PubComp
+}
+
+// createAckingBenchSubscriber creates a connected subscriber whose connection
+// records the PUBLISH and PUBREL packets it is handed, so the caller can
+// acknowledge them.
+func createAckingBenchSubscriber(tb testing.TB, broker *Broker, clientID string) *benchSubscriber {
 	tb.Helper()
 	conn := &ackingBenchConn{mockBenchConn: mockBenchConn{clientID: clientID}}
-	return connectBenchSession(tb, broker, clientID, conn), conn
+	s, epoch := connectBenchSession(tb, broker, clientID, conn)
+	return &benchSubscriber{
+		connCtx: newConnCtx(context.Background(), s, conn, epoch),
+		conn:    conn,
+		handler: newV5Handler(broker),
+	}
 }
 
-func connectBenchSession(tb testing.TB, broker *Broker, clientID string, conn core.Connection) *session.Session {
+func connectBenchSession(tb testing.TB, broker *Broker, clientID string, conn core.Connection) (*session.Session, uint64) {
 	tb.Helper()
 
 	opts := session.Options{
@@ -511,11 +530,12 @@ func connectBenchSession(tb testing.TB, broker *Broker, clientID string, conn co
 		tb.Fatalf("Failed to create session: %v", err)
 	}
 
-	if _, err := s.Connect(conn); err != nil {
+	epoch, err := s.Connect(conn)
+	if err != nil {
 		tb.Fatalf("Failed to connect session: %v", err)
 	}
 
-	return s
+	return s, epoch
 }
 
 // benchPayload returns a size-byte payload with a repeating pattern.
@@ -528,36 +548,54 @@ func benchPayload(size int) []byte {
 }
 
 // publishAndAck publishes one message at qos to the bench subscriber and then
-// acknowledges it as a client would: PUBACK for QoS 1, PUBREC then PUBCOMP for
-// QoS 2. A subscriber that never acknowledges holds a send-quota token per
-// message, and once ReceiveMaximum tokens are held the next Publish waits for
-// one forever.
-func publishAndAck(broker *Broker, sub *session.Session, conn *ackingBenchConn, payload []byte, qos byte) error {
-	conn.lastID = 0
+// acknowledges it as a client would: PUBACK for QoS 1; for QoS 2, PUBREC, then
+// PUBCOMP once the broker has answered with the matching PUBREL. A subscriber
+// that never acknowledges holds a send-quota token per message, and once
+// ReceiveMaximum tokens are held the next Publish waits for one forever.
+func publishAndAck(broker *Broker, sub *benchSubscriber, payload []byte, qos byte) error {
+	sub.conn.lastPublishID, sub.conn.lastPubRelID = 0, 0
 	msg := message.NewDelivery(testTopic, payload, qos, false)
 	if err := broker.Publish(context.Background(), msg); err != nil {
 		return err
 	}
-	if conn.lastID == 0 {
+	id := sub.conn.lastPublishID
+	if id == 0 {
 		return errors.New("subscriber received no QoS publish")
 	}
-	if qos == 2 {
-		if err := sub.Inflight().UpdateState(conn.lastID, messages.StatePubRecReceived); err != nil {
-			return err
-		}
+	if qos == 1 {
+		sub.pubAck.ID = id
+		return sub.handler.HandlePubAck(sub.connCtx, &sub.pubAck)
 	}
-	return broker.AckMessage(sub, conn.lastID)
+
+	sub.pubRec.ID = id
+	if err := sub.handler.HandlePubRec(sub.connCtx, &sub.pubRec); err != nil {
+		return err
+	}
+	if sub.conn.lastPubRelID != id {
+		return fmt.Errorf("broker answered PUBREC %d with PUBREL %d", id, sub.conn.lastPubRelID)
+	}
+	sub.pubComp.ID = id
+	return sub.handler.HandlePubComp(sub.connCtx, &sub.pubComp)
 }
 
-// ackingBenchConn records the packet ID of the last PUBLISH written to it.
+// ackingBenchConn records the packet IDs of the last PUBLISH and PUBREL
+// written to it.
 type ackingBenchConn struct {
 	mockBenchConn
-	lastID uint16
+	lastPublishID uint16
+	lastPubRelID  uint16
+}
+
+func (c *ackingBenchConn) WritePacket(pkt packets.ControlPacket) error {
+	if rel, ok := pkt.(*v5.PubRel); ok {
+		c.lastPubRelID = rel.ID
+	}
+	return c.mockBenchConn.WritePacket(pkt)
 }
 
 func (c *ackingBenchConn) WriteDataPacket(pkt packets.ControlPacket, onSent func()) error {
 	if pub, ok := pkt.(*v5.Publish); ok {
-		c.lastID = pub.ID
+		c.lastPublishID = pub.ID
 	}
 	return c.mockBenchConn.WriteDataPacket(pkt, onSent)
 }
@@ -655,14 +693,14 @@ func TestQoSBenchPublishPastReceiveMaximum(t *testing.T) {
 		t.Run(fmt.Sprintf("qos%d", qos), func(t *testing.T) {
 			broker := createBenchBroker(t)
 			t.Cleanup(func() { broker.Close() })
-			sub, conn := createAckingBenchSession(t, broker, "subscriber")
-			require.NoError(t, broker.subscribe(sub, testTopic, qos, storage.SubscribeOptions{}))
+			sub := createAckingBenchSubscriber(t, broker, "subscriber")
+			require.NoError(t, broker.subscribe(sub.Session, testTopic, qos, storage.SubscribeOptions{}))
 			payload := benchPayload(64)
 
 			done := make(chan error, 1)
 			go func() {
 				for range publishes {
-					if err := publishAndAck(broker, sub, conn, payload, qos); err != nil {
+					if err := publishAndAck(broker, sub, payload, qos); err != nil {
 						done <- err
 						return
 					}
