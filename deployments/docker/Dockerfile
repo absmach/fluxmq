@@ -20,7 +20,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w -X github.com/absmach/fluxmq.Version=${VERSION}" -o /out/fluxmq ./cmd
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # wget is provided by busybox in alpine and is used by the HEALTHCHECK.
 RUN apk upgrade --no-cache \
