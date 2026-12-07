@@ -13,7 +13,7 @@ COPY go.mod *.go ./
 COPY --from=frontend /src/dist ./dist
 RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /fluxmq-console .
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates
 COPY --from=backend /fluxmq-console /usr/local/bin/fluxmq-console
 USER 65532:65532

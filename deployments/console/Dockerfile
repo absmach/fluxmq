@@ -6,7 +6,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /fluxmq ./cmd
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates \
     && addgroup -S fluxmq && adduser -S -G fluxmq fluxmq \
     && mkdir -p /var/lib/fluxmq && chown fluxmq:fluxmq /var/lib/fluxmq
