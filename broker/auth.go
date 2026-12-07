@@ -28,7 +28,8 @@ type AuthnResult struct {
 //
 // The context carries the caller's cancellation: an implementation that talks
 // to a remote service must abandon the call when the broker closes the
-// connection or shuts down.
+// connection or shuts down. When the transport recorded how the client
+// connected, ConnectionInfoFrom returns it from the same context.
 type Authenticator interface {
 	Authenticate(ctx context.Context, clientID, username, secret string) (*AuthnResult, error)
 }

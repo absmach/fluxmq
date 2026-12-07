@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	fluxbroker "github.com/absmach/fluxmq/broker"
 	"github.com/absmach/fluxmq/internal/connguard"
 	"github.com/absmach/fluxmq/internal/mqttsecurity"
 	core "github.com/absmach/fluxmq/mqtt"
@@ -68,6 +69,9 @@ type Config struct {
 	// MaxConnections caps concurrently upgraded connections. 0 means unlimited.
 	MaxConnections       int
 	RequireMQTTTwoFactor bool
+	// Listener names this listener to the authenticator, by its configuration
+	// path below server (e.g. "mqtt.websocket.mtls").
+	Listener string
 }
 
 type Server struct {
@@ -314,6 +318,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		handlerCtx = mqttsecurity.WithConnection(handlerCtx, security)
 	}
+	handlerCtx = fluxbroker.WithConnectionInfo(handlerCtx, fluxbroker.NewConnectionInfo(s.config.Listener, r.TLS))
 
 	// Check IP rate limit before upgrade
 	if s.ipRateLimiter != nil {
