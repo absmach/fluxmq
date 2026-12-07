@@ -33,6 +33,49 @@ configuration; deployments that require mTLS must terminate it in a sidecar
 or proxy. Plain HTTP is suitable only for a loopback hop already protected by
 that mesh, never for cross-host traffic.
 
+MQTT authentication requests also describe how the client connected
+(`connection` in the gRPC `AuthnReq` and in the HTTP request body): the
+listener that accepted it, named by its configuration path below `server`,
+whether the connection is TLS, and the verified client certificate when there
+is one.
+
+```json
+{
+  "client_id": "device-1",
+  "username": "tenant-a.device-1",
+  "password": "...",
+  "protocol": "mqtt",
+  "connection": {
+    "listener": "mqtt.tcp.tls",
+    "tls": true,
+    "client_certificate": {
+      "common_name": "tenant-a.device-1",
+      "subject": "CN=tenant-a.device-1,O=Tenant A",
+      "issuer": "CN=Device CA",
+      "serial_number": "04f7992786",
+      "sha256_fingerprint": "9b1e...c04d"
+    }
+  }
+}
+```
+
+`listener` is one of `mqtt.tcp.v3`, `mqtt.tcp.v5`, `mqtt.tcp.tls`,
+`mqtt.tcp.mtls`, `mqtt.websocket.v3`, `mqtt.websocket.v5`,
+`mqtt.websocket.tls`, or `mqtt.websocket.mtls`. `client_certificate` is the
+leaf of a chain the TLS stack verified against the listener's `ca_file`; it is
+omitted when the client presented no certificate, and a certificate the
+listener did not verify (`client_auth: require_any` or `request`) is never
+forwarded. The serial number and fingerprint are lowercase hexadecimal with two
+digits per byte, so the serial keeps a leading zero byte exactly as
+`openssl x509 -serial` prints it; the fingerprint is taken over the DER
+encoding. Other protocols do not send `connection`
+yet, and neither do brokers older than the field, so an authenticator must
+treat its absence as "unknown", not as "plain". A WebSocket listener behind a
+TLS-terminating proxy reports `tls: false`, because the broker never sees the
+client's TLS session.
+An HTTP authenticator that rejects unknown JSON members must accept
+`connection` before the broker is upgraded.
+
 Authorization requests carry the external identity, the action, the topic or
 filter after any blocking-hook rewrite, and the protocol the operation arrived
 over (`protocol` in the gRPC `AuthzReq`; over HTTP a `protocol` member of
@@ -507,6 +550,30 @@ auth:
 There is no prefix removal or configurable template. If authentication returns
 external identity `345b23ea-3263-4592-bb60-b49df57aa5ac`, the certificate CN
 must be exactly `345b23ea-3263-4592-bb60-b49df57aa5ac`.
+
+The authenticator also receives the verified certificate on an `mtls`
+listener, so it can add checks on top of the CN binding, such as comparing the
+fingerprint with the certificate it last issued to that device. To bind
+credentials to a certificate by any rule other than an exact CN match, for
+example a CN that ends with the username, verify client certificates on a
+`tls` listener and enforce the rule in the authenticator, which receives the
+certificate and the listener name with every MQTT authentication request:
+
+```yaml
+server:
+  mqtt:
+    tcp:
+      tls:
+        addr: ":8883"
+        cert_file: "/path/server.crt"
+        key_file: "/path/server.key"
+        ca_file: "/path/clients-ca.crt"
+        client_auth: "require"
+```
+
+The broker then enforces only that the chain verifies; the binding is the
+authenticator's decision, and a username and password are required only if
+the authenticator requires them.
 
 `client_auth` is checked by effective TLS mode, not by spelling. `require`,
 `require_and_verify`, `require-and-verify`, and `requireandverify` all select

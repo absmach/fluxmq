@@ -55,6 +55,38 @@ message AuthnReq {
   string password = 3;
   // Protocol the client connected with.
   Protocol protocol = 4;
+  // How the client reached the broker. Unset when the broker records no
+  // connection facts for the transport, and from brokers older than this
+  // field.
+  ConnectionInfo connection = 5;
+}
+
+// ConnectionInfo describes the listener and TLS session a client connected
+// through.
+message ConnectionInfo {
+  // Listener that accepted the connection, named by the broker. FluxMQ uses
+  // the listener's configuration path, e.g. "mqtt.tcp.mtls".
+  string listener = 1;
+  // Whether the connection is TLS.
+  bool tls = 2;
+  // Leaf of the client certificate chain the broker verified. Unset when the
+  // client presented no certificate or the listener does not verify one.
+  ClientCertificate client_certificate = 3;
+}
+
+// ClientCertificate carries identity fields of a verified client certificate.
+message ClientCertificate {
+  // Subject common name.
+  string common_name = 1;
+  // Subject distinguished name in RFC 2253 form.
+  string subject = 2;
+  // Issuer distinguished name in RFC 2253 form.
+  string issuer = 3;
+  // Serial number as lowercase hexadecimal, two digits per byte of its
+  // big-endian encoding (e.g. "04f799"), the form OpenSSL prints.
+  string serial_number = 4;
+  // Lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
+  string sha256_fingerprint = 5;
 }
 
 message AuthnRes {
