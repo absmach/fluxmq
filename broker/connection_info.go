@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
+	"strings"
 )
 
 // ClientCertificate describes the leaf certificate of a client certificate
@@ -77,13 +78,70 @@ func newClientCertificate(cert *x509.Certificate) *ClientCertificate {
 	return clientCert
 }
 
+// rawAttribute is one attribute of a distinguished name with its value kept as
+// DER, so a value no string decoder understands is still rendered faithfully.
+type rawAttribute struct {
+	Type  asn1.ObjectIdentifier
+	Value asn1.RawValue
+}
+
+// rawRDNSET is one relative distinguished name. The SET suffix makes
+// encoding/asn1 decode it as a SET OF.
+type rawRDNSET []rawAttribute
+
+// formatCertificateName renders a DER-encoded name in RFC 2253 form. It works
+// from the raw name because pkix.Name flattens multi-valued RDNs and reorders
+// attributes.
 func formatCertificateName(raw []byte, name pkix.Name) string {
-	// The parsed pkix.Name flattens multi-valued RDNs and loses their order.
-	var rdns pkix.RDNSequence
-	if rest, err := asn1.Unmarshal(raw, &rdns); err == nil && len(rest) == 0 {
-		return rdns.String()
+	var rdns []rawRDNSET
+	if rest, err := asn1.Unmarshal(raw, &rdns); err != nil || len(rest) > 0 {
+		return name.String()
 	}
-	return name.String()
+
+	var out strings.Builder
+	for i := len(rdns) - 1; i >= 0; i-- {
+		if i < len(rdns)-1 {
+			out.WriteByte(',')
+		}
+		for j, attr := range rdns[i] {
+			if j > 0 {
+				out.WriteByte('+')
+			}
+			out.WriteString(formatAttribute(attr))
+		}
+	}
+	return out.String()
+}
+
+// formatAttribute renders one attribute. A string value goes through pkix for
+// its type names and escaping; any other value is written as '#' and the hex
+// of its original DER, which RFC 2253 allows for every attribute.
+func formatAttribute(attr rawAttribute) string {
+	single := pkix.RDNSequence{{{Type: attr.Type, Value: ""}}}
+	if value, ok := directoryString(attr.Value); ok {
+		single[0][0].Value = value
+		return single.String()
+	}
+	typeName, _, _ := strings.Cut(single.String(), "=")
+	return typeName + "=#" + hex.EncodeToString(attr.Value.FullBytes)
+}
+
+// directoryString decodes the string types crypto/x509 parses in names.
+func directoryString(value asn1.RawValue) (string, bool) {
+	if value.Class != asn1.ClassUniversal || value.IsCompound {
+		return "", false
+	}
+	switch value.Tag {
+	case asn1.TagPrintableString, asn1.TagNumericString, asn1.TagIA5String,
+		asn1.TagT61String, asn1.TagUTF8String, asn1.TagBMPString:
+	default:
+		return "", false
+	}
+	var decoded string
+	if rest, err := asn1.Unmarshal(value.FullBytes, &decoded); err != nil || len(rest) > 0 {
+		return "", false
+	}
+	return decoded, true
 }
 
 // WithConnectionInfo records on ctx how the client reached the broker.
