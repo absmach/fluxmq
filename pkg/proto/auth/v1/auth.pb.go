@@ -404,7 +404,7 @@ type ClientCertificate struct {
 	// Issuer distinguished name in RFC 2253 form.
 	Issuer string `protobuf:"bytes,3,opt,name=issuer,proto3" json:"issuer,omitempty"`
 	// Serial number as lowercase hexadecimal, two digits per byte of its
-	// big-endian encoding (e.g. "04f799"), the form OpenSSL prints.
+	// big-endian magnitude (e.g. "04f799"), with zero encoded as "00".
 	SerialNumber string `protobuf:"bytes,4,opt,name=serial_number,json=serialNumber,proto3" json:"serial_number,omitempty"`
 	// Lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	Sha256Fingerprint string `protobuf:"bytes,5,opt,name=sha256_fingerprint,json=sha256Fingerprint,proto3" json:"sha256_fingerprint,omitempty"`

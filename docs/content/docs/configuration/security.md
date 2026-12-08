@@ -66,9 +66,8 @@ leaf of a chain the TLS stack verified against the listener's `ca_file`; it is
 omitted when the client presented no certificate, and a certificate the
 listener did not verify (`client_auth: require_any` or `request`) is never
 forwarded. The serial number and fingerprint are lowercase hexadecimal with two
-digits per byte, so the serial keeps a leading zero byte exactly as
-`openssl x509 -serial` prints it; the fingerprint is taken over the DER
-encoding. Other protocols do not send `connection`
+digits per byte. A serial number of zero is encoded as `00`. The fingerprint
+is taken over the DER encoding. Other protocols do not send `connection`
 yet, and neither do brokers older than the field, so an authenticator must
 treat its absence as "unknown", not as "plain". A WebSocket listener behind a
 TLS-terminating proxy reports `tls: false`, because the broker never sees the

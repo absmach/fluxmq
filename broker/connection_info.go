@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 )
 
@@ -21,8 +23,7 @@ type ClientCertificate struct {
 	// Issuer is the issuer distinguished name in RFC 2253 form.
 	Issuer string
 	// SerialNumber is the certificate serial number as lowercase hexadecimal,
-	// two digits per byte of its big-endian encoding: the form OpenSSL prints,
-	// leading zero byte included.
+	// two digits per byte of its big-endian magnitude, with zero encoded as "00".
 	SerialNumber string
 	// SHA256Fingerprint is the lowercase hexadecimal SHA-256 digest of the
 	// DER-encoded certificate.
@@ -63,14 +64,26 @@ func newClientCertificate(cert *x509.Certificate) *ClientCertificate {
 	fingerprint := sha256.Sum256(cert.Raw)
 	clientCert := &ClientCertificate{
 		CommonName:        cert.Subject.CommonName,
-		Subject:           cert.Subject.String(),
-		Issuer:            cert.Issuer.String(),
+		Subject:           formatCertificateName(cert.RawSubject, cert.Subject),
+		Issuer:            formatCertificateName(cert.RawIssuer, cert.Issuer),
 		SHA256Fingerprint: hex.EncodeToString(fingerprint[:]),
 	}
 	if cert.SerialNumber != nil {
 		clientCert.SerialNumber = hex.EncodeToString(cert.SerialNumber.Bytes())
+		if clientCert.SerialNumber == "" {
+			clientCert.SerialNumber = "00"
+		}
 	}
 	return clientCert
+}
+
+func formatCertificateName(raw []byte, name pkix.Name) string {
+	// The parsed pkix.Name flattens multi-valued RDNs and loses their order.
+	var rdns pkix.RDNSequence
+	if rest, err := asn1.Unmarshal(raw, &rdns); err == nil && len(rest) == 0 {
+		return rdns.String()
+	}
+	return name.String()
 }
 
 // WithConnectionInfo records on ctx how the client reached the broker.

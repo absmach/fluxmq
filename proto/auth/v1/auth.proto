@@ -83,7 +83,7 @@ message ClientCertificate {
   // Issuer distinguished name in RFC 2253 form.
   string issuer = 3;
   // Serial number as lowercase hexadecimal, two digits per byte of its
-  // big-endian encoding (e.g. "04f799"), the form OpenSSL prints.
+  // big-endian magnitude (e.g. "04f799"), with zero encoded as "00".
   string serial_number = 4;
   // Lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
   string sha256_fingerprint = 5;
