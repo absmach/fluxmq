@@ -253,7 +253,11 @@ type AuthnReq struct {
 	// Password credential.
 	Password string `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	// Protocol the client connected with.
-	Protocol      Protocol `protobuf:"varint,4,opt,name=protocol,proto3,enum=broker.auth.v1.Protocol" json:"protocol,omitempty"`
+	Protocol Protocol `protobuf:"varint,4,opt,name=protocol,proto3,enum=broker.auth.v1.Protocol" json:"protocol,omitempty"`
+	// How the client reached the broker. Unset when the broker records no
+	// connection facts for the transport, and from brokers older than this
+	// field.
+	Connection    *ConnectionInfo `protobuf:"bytes,5,opt,name=connection,proto3" json:"connection,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -316,6 +320,163 @@ func (x *AuthnReq) GetProtocol() Protocol {
 	return Protocol_PROTOCOL_UNSPECIFIED
 }
 
+func (x *AuthnReq) GetConnection() *ConnectionInfo {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
+// ConnectionInfo describes the listener and TLS session a client connected
+// through.
+type ConnectionInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Listener that accepted the connection, named by the broker. FluxMQ uses
+	// the listener's configuration path, e.g. "mqtt.tcp.mtls".
+	Listener string `protobuf:"bytes,1,opt,name=listener,proto3" json:"listener,omitempty"`
+	// Whether the connection is TLS.
+	Tls bool `protobuf:"varint,2,opt,name=tls,proto3" json:"tls,omitempty"`
+	// Leaf of the client certificate chain the broker verified. Unset when the
+	// client presented no certificate or the listener does not verify one.
+	ClientCertificate *ClientCertificate `protobuf:"bytes,3,opt,name=client_certificate,json=clientCertificate,proto3" json:"client_certificate,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ConnectionInfo) Reset() {
+	*x = ConnectionInfo{}
+	mi := &file_auth_v1_auth_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectionInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectionInfo) ProtoMessage() {}
+
+func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_auth_v1_auth_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectionInfo.ProtoReflect.Descriptor instead.
+func (*ConnectionInfo) Descriptor() ([]byte, []int) {
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ConnectionInfo) GetListener() string {
+	if x != nil {
+		return x.Listener
+	}
+	return ""
+}
+
+func (x *ConnectionInfo) GetTls() bool {
+	if x != nil {
+		return x.Tls
+	}
+	return false
+}
+
+func (x *ConnectionInfo) GetClientCertificate() *ClientCertificate {
+	if x != nil {
+		return x.ClientCertificate
+	}
+	return nil
+}
+
+// ClientCertificate carries identity fields of a verified client certificate.
+type ClientCertificate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Subject common name.
+	CommonName string `protobuf:"bytes,1,opt,name=common_name,json=commonName,proto3" json:"common_name,omitempty"`
+	// Subject distinguished name in RFC 2253 form.
+	Subject string `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
+	// Issuer distinguished name in RFC 2253 form.
+	Issuer string `protobuf:"bytes,3,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	// Serial number as lowercase hexadecimal, two digits per byte of its
+	// big-endian magnitude (e.g. "04f799"), with zero encoded as "00".
+	SerialNumber string `protobuf:"bytes,4,opt,name=serial_number,json=serialNumber,proto3" json:"serial_number,omitempty"`
+	// Lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
+	Sha256Fingerprint string `protobuf:"bytes,5,opt,name=sha256_fingerprint,json=sha256Fingerprint,proto3" json:"sha256_fingerprint,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ClientCertificate) Reset() {
+	*x = ClientCertificate{}
+	mi := &file_auth_v1_auth_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientCertificate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientCertificate) ProtoMessage() {}
+
+func (x *ClientCertificate) ProtoReflect() protoreflect.Message {
+	mi := &file_auth_v1_auth_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientCertificate.ProtoReflect.Descriptor instead.
+func (*ClientCertificate) Descriptor() ([]byte, []int) {
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ClientCertificate) GetCommonName() string {
+	if x != nil {
+		return x.CommonName
+	}
+	return ""
+}
+
+func (x *ClientCertificate) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *ClientCertificate) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *ClientCertificate) GetSerialNumber() string {
+	if x != nil {
+		return x.SerialNumber
+	}
+	return ""
+}
+
+func (x *ClientCertificate) GetSha256Fingerprint() string {
+	if x != nil {
+		return x.Sha256Fingerprint
+	}
+	return ""
+}
+
 type AuthnRes struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whether the credentials are valid.
@@ -333,7 +494,7 @@ type AuthnRes struct {
 
 func (x *AuthnRes) Reset() {
 	*x = AuthnRes{}
-	mi := &file_auth_v1_auth_proto_msgTypes[1]
+	mi := &file_auth_v1_auth_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +506,7 @@ func (x *AuthnRes) String() string {
 func (*AuthnRes) ProtoMessage() {}
 
 func (x *AuthnRes) ProtoReflect() protoreflect.Message {
-	mi := &file_auth_v1_auth_proto_msgTypes[1]
+	mi := &file_auth_v1_auth_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +519,7 @@ func (x *AuthnRes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthnRes.ProtoReflect.Descriptor instead.
 func (*AuthnRes) Descriptor() ([]byte, []int) {
-	return file_auth_v1_auth_proto_rawDescGZIP(), []int{1}
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *AuthnRes) GetAuthenticated() bool {
@@ -409,7 +570,7 @@ type AuthzReq struct {
 
 func (x *AuthzReq) Reset() {
 	*x = AuthzReq{}
-	mi := &file_auth_v1_auth_proto_msgTypes[2]
+	mi := &file_auth_v1_auth_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -421,7 +582,7 @@ func (x *AuthzReq) String() string {
 func (*AuthzReq) ProtoMessage() {}
 
 func (x *AuthzReq) ProtoReflect() protoreflect.Message {
-	mi := &file_auth_v1_auth_proto_msgTypes[2]
+	mi := &file_auth_v1_auth_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -434,7 +595,7 @@ func (x *AuthzReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthzReq.ProtoReflect.Descriptor instead.
 func (*AuthzReq) Descriptor() ([]byte, []int) {
-	return file_auth_v1_auth_proto_rawDescGZIP(), []int{2}
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AuthzReq) GetExternalId() string {
@@ -479,7 +640,7 @@ type AuthzRes struct {
 
 func (x *AuthzRes) Reset() {
 	*x = AuthzRes{}
-	mi := &file_auth_v1_auth_proto_msgTypes[3]
+	mi := &file_auth_v1_auth_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +652,7 @@ func (x *AuthzRes) String() string {
 func (*AuthzRes) ProtoMessage() {}
 
 func (x *AuthzRes) ProtoReflect() protoreflect.Message {
-	mi := &file_auth_v1_auth_proto_msgTypes[3]
+	mi := &file_auth_v1_auth_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +665,7 @@ func (x *AuthzRes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthzRes.ProtoReflect.Descriptor instead.
 func (*AuthzRes) Descriptor() ([]byte, []int) {
-	return file_auth_v1_auth_proto_rawDescGZIP(), []int{3}
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *AuthzRes) GetAuthorized() bool {
@@ -553,7 +714,7 @@ type HookReq struct {
 
 func (x *HookReq) Reset() {
 	*x = HookReq{}
-	mi := &file_auth_v1_auth_proto_msgTypes[4]
+	mi := &file_auth_v1_auth_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +726,7 @@ func (x *HookReq) String() string {
 func (*HookReq) ProtoMessage() {}
 
 func (x *HookReq) ProtoReflect() protoreflect.Message {
-	mi := &file_auth_v1_auth_proto_msgTypes[4]
+	mi := &file_auth_v1_auth_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +739,7 @@ func (x *HookReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookReq.ProtoReflect.Descriptor instead.
 func (*HookReq) Descriptor() ([]byte, []int) {
-	return file_auth_v1_auth_proto_rawDescGZIP(), []int{4}
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HookReq) GetHook() HookType {
@@ -681,7 +842,7 @@ type HookRes struct {
 
 func (x *HookRes) Reset() {
 	*x = HookRes{}
-	mi := &file_auth_v1_auth_proto_msgTypes[5]
+	mi := &file_auth_v1_auth_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -693,7 +854,7 @@ func (x *HookRes) String() string {
 func (*HookRes) ProtoMessage() {}
 
 func (x *HookRes) ProtoReflect() protoreflect.Message {
-	mi := &file_auth_v1_auth_proto_msgTypes[5]
+	mi := &file_auth_v1_auth_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -706,7 +867,7 @@ func (x *HookRes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookRes.ProtoReflect.Descriptor instead.
 func (*HookRes) Descriptor() ([]byte, []int) {
-	return file_auth_v1_auth_proto_rawDescGZIP(), []int{5}
+	return file_auth_v1_auth_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *HookRes) GetResult() HookResult {
@@ -797,12 +958,26 @@ var File_auth_v1_auth_proto protoreflect.FileDescriptor
 
 const file_auth_v1_auth_proto_rawDesc = "" +
 	"\n" +
-	"\x12auth/v1/auth.proto\x12\x0ebroker.auth.v1\"\x95\x01\n" +
+	"\x12auth/v1/auth.proto\x12\x0ebroker.auth.v1\"\xd5\x01\n" +
 	"\bAuthnReq\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x03 \x01(\tR\bpassword\x124\n" +
-	"\bprotocol\x18\x04 \x01(\x0e2\x18.broker.auth.v1.ProtocolR\bprotocol\"y\n" +
+	"\bprotocol\x18\x04 \x01(\x0e2\x18.broker.auth.v1.ProtocolR\bprotocol\x12>\n" +
+	"\n" +
+	"connection\x18\x05 \x01(\v2\x1e.broker.auth.v1.ConnectionInfoR\n" +
+	"connection\"\x90\x01\n" +
+	"\x0eConnectionInfo\x12\x1a\n" +
+	"\blistener\x18\x01 \x01(\tR\blistener\x12\x10\n" +
+	"\x03tls\x18\x02 \x01(\bR\x03tls\x12P\n" +
+	"\x12client_certificate\x18\x03 \x01(\v2!.broker.auth.v1.ClientCertificateR\x11clientCertificate\"\xba\x01\n" +
+	"\x11ClientCertificate\x12\x1f\n" +
+	"\vcommon_name\x18\x01 \x01(\tR\n" +
+	"commonName\x12\x18\n" +
+	"\asubject\x18\x02 \x01(\tR\asubject\x12\x16\n" +
+	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12#\n" +
+	"\rserial_number\x18\x04 \x01(\tR\fserialNumber\x12-\n" +
+	"\x12sha256_fingerprint\x18\x05 \x01(\tR\x11sha256Fingerprint\"y\n" +
 	"\bAuthnRes\x12$\n" +
 	"\rauthenticated\x18\x01 \x01(\bR\rauthenticated\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1f\n" +
@@ -906,41 +1081,45 @@ func file_auth_v1_auth_proto_rawDescGZIP() []byte {
 }
 
 var file_auth_v1_auth_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_auth_v1_auth_proto_goTypes = []any{
-	(Protocol)(0),    // 0: broker.auth.v1.Protocol
-	(Action)(0),      // 1: broker.auth.v1.Action
-	(HookType)(0),    // 2: broker.auth.v1.HookType
-	(HookResult)(0),  // 3: broker.auth.v1.HookResult
-	(*AuthnReq)(nil), // 4: broker.auth.v1.AuthnReq
-	(*AuthnRes)(nil), // 5: broker.auth.v1.AuthnRes
-	(*AuthzReq)(nil), // 6: broker.auth.v1.AuthzReq
-	(*AuthzRes)(nil), // 7: broker.auth.v1.AuthzRes
-	(*HookReq)(nil),  // 8: broker.auth.v1.HookReq
-	(*HookRes)(nil),  // 9: broker.auth.v1.HookRes
-	nil,              // 10: broker.auth.v1.HookReq.PropertiesEntry
-	nil,              // 11: broker.auth.v1.HookRes.PropertiesEntry
+	(Protocol)(0),             // 0: broker.auth.v1.Protocol
+	(Action)(0),               // 1: broker.auth.v1.Action
+	(HookType)(0),             // 2: broker.auth.v1.HookType
+	(HookResult)(0),           // 3: broker.auth.v1.HookResult
+	(*AuthnReq)(nil),          // 4: broker.auth.v1.AuthnReq
+	(*ConnectionInfo)(nil),    // 5: broker.auth.v1.ConnectionInfo
+	(*ClientCertificate)(nil), // 6: broker.auth.v1.ClientCertificate
+	(*AuthnRes)(nil),          // 7: broker.auth.v1.AuthnRes
+	(*AuthzReq)(nil),          // 8: broker.auth.v1.AuthzReq
+	(*AuthzRes)(nil),          // 9: broker.auth.v1.AuthzRes
+	(*HookReq)(nil),           // 10: broker.auth.v1.HookReq
+	(*HookRes)(nil),           // 11: broker.auth.v1.HookRes
+	nil,                       // 12: broker.auth.v1.HookReq.PropertiesEntry
+	nil,                       // 13: broker.auth.v1.HookRes.PropertiesEntry
 }
 var file_auth_v1_auth_proto_depIdxs = []int32{
 	0,  // 0: broker.auth.v1.AuthnReq.protocol:type_name -> broker.auth.v1.Protocol
-	1,  // 1: broker.auth.v1.AuthzReq.action:type_name -> broker.auth.v1.Action
-	0,  // 2: broker.auth.v1.AuthzReq.protocol:type_name -> broker.auth.v1.Protocol
-	2,  // 3: broker.auth.v1.HookReq.hook:type_name -> broker.auth.v1.HookType
-	0,  // 4: broker.auth.v1.HookReq.protocol:type_name -> broker.auth.v1.Protocol
-	10, // 5: broker.auth.v1.HookReq.properties:type_name -> broker.auth.v1.HookReq.PropertiesEntry
-	3,  // 6: broker.auth.v1.HookRes.result:type_name -> broker.auth.v1.HookResult
-	11, // 7: broker.auth.v1.HookRes.properties:type_name -> broker.auth.v1.HookRes.PropertiesEntry
-	4,  // 8: broker.auth.v1.AuthService.Authenticate:input_type -> broker.auth.v1.AuthnReq
-	6,  // 9: broker.auth.v1.AuthService.Authorize:input_type -> broker.auth.v1.AuthzReq
-	8,  // 10: broker.auth.v1.HookService.Handle:input_type -> broker.auth.v1.HookReq
-	5,  // 11: broker.auth.v1.AuthService.Authenticate:output_type -> broker.auth.v1.AuthnRes
-	7,  // 12: broker.auth.v1.AuthService.Authorize:output_type -> broker.auth.v1.AuthzRes
-	9,  // 13: broker.auth.v1.HookService.Handle:output_type -> broker.auth.v1.HookRes
-	11, // [11:14] is the sub-list for method output_type
-	8,  // [8:11] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	5,  // 1: broker.auth.v1.AuthnReq.connection:type_name -> broker.auth.v1.ConnectionInfo
+	6,  // 2: broker.auth.v1.ConnectionInfo.client_certificate:type_name -> broker.auth.v1.ClientCertificate
+	1,  // 3: broker.auth.v1.AuthzReq.action:type_name -> broker.auth.v1.Action
+	0,  // 4: broker.auth.v1.AuthzReq.protocol:type_name -> broker.auth.v1.Protocol
+	2,  // 5: broker.auth.v1.HookReq.hook:type_name -> broker.auth.v1.HookType
+	0,  // 6: broker.auth.v1.HookReq.protocol:type_name -> broker.auth.v1.Protocol
+	12, // 7: broker.auth.v1.HookReq.properties:type_name -> broker.auth.v1.HookReq.PropertiesEntry
+	3,  // 8: broker.auth.v1.HookRes.result:type_name -> broker.auth.v1.HookResult
+	13, // 9: broker.auth.v1.HookRes.properties:type_name -> broker.auth.v1.HookRes.PropertiesEntry
+	4,  // 10: broker.auth.v1.AuthService.Authenticate:input_type -> broker.auth.v1.AuthnReq
+	8,  // 11: broker.auth.v1.AuthService.Authorize:input_type -> broker.auth.v1.AuthzReq
+	10, // 12: broker.auth.v1.HookService.Handle:input_type -> broker.auth.v1.HookReq
+	7,  // 13: broker.auth.v1.AuthService.Authenticate:output_type -> broker.auth.v1.AuthnRes
+	9,  // 14: broker.auth.v1.AuthService.Authorize:output_type -> broker.auth.v1.AuthzRes
+	11, // 15: broker.auth.v1.HookService.Handle:output_type -> broker.auth.v1.HookRes
+	13, // [13:16] is the sub-list for method output_type
+	10, // [10:13] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_auth_v1_auth_proto_init() }
@@ -954,7 +1133,7 @@ func file_auth_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auth_v1_auth_proto_rawDesc), len(file_auth_v1_auth_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

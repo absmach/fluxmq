@@ -27,6 +27,8 @@ type authnRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Protocol string `json:"protocol"`
+	// Connection is omitted when the transport recorded no connection info.
+	Connection *connectionInfo `json:"connection,omitempty"`
 }
 
 type authnResponse struct {
@@ -77,10 +79,11 @@ func NewHTTPClient(httpClient *http.Client, baseURL string, opts ...Option) *HTT
 // Authenticate calls the remote auth service's authenticate endpoint.
 func (c *HTTPClient) Authenticate(ctx context.Context, clientID, username, secret string) (*broker.AuthnResult, error) {
 	reqBody := authnRequest{
-		ClientID: clientID,
-		Username: username,
-		Password: secret,
-		Protocol: protocolToString(c.Protocol),
+		ClientID:   clientID,
+		Username:   username,
+		Password:   secret,
+		Protocol:   protocolToString(c.Protocol),
+		Connection: httpConnectionInfo(ctx),
 	}
 
 	var resp authnResponse

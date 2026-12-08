@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	fluxbroker "github.com/absmach/fluxmq/broker"
 	"github.com/absmach/fluxmq/internal/connguard"
 	"github.com/absmach/fluxmq/internal/mqttsecurity"
 	core "github.com/absmach/fluxmq/mqtt"
@@ -53,6 +54,9 @@ type Config struct {
 	// 0 leaves packets unbounded (the protocol ceiling of ~256 MiB).
 	MaxPacketSize        int
 	RequireMQTTTwoFactor bool
+	// Listener names this listener to the authenticator, by its configuration
+	// path below server (e.g. "mqtt.tcp.mtls").
+	Listener string
 }
 
 // Server is a TCP server that accepts connections and delegates them to a broker.
@@ -294,14 +298,17 @@ func (s *Server) handleConnection(connCtx context.Context, conn net.Conn) {
 	// the connection. HandshakeContext aborts it when the server is shutting
 	// down rather than waiting out the read deadline.
 	handlerCtx := connCtx
+	var tlsState *tls.ConnectionState
 	if tlsConn, ok := conn.(*tls.Conn); ok {
 		if err := tlsConn.HandshakeContext(connCtx); err != nil {
 			s.config.Logger.Error("TLS handshake failed", slog.String("error", err.Error()))
 			return
 		}
 		s.config.Logger.Debug("TLS handshake successful")
+		state := tlsConn.ConnectionState()
+		tlsState = &state
 		if s.config.RequireMQTTTwoFactor {
-			security, err := mqttsecurity.FromTLSState(tlsConn.ConnectionState())
+			security, err := mqttsecurity.FromTLSState(state)
 			if err != nil {
 				s.config.Logger.Warn("mqtt_mtls_verified_identity_missing", slog.String("error", err.Error()))
 				return
@@ -312,6 +319,7 @@ func (s *Server) handleConnection(connCtx context.Context, conn net.Conn) {
 		s.config.Logger.Error("mqtt mTLS two-factor listener accepted a non-TLS connection")
 		return
 	}
+	handlerCtx = fluxbroker.WithConnectionInfo(handlerCtx, fluxbroker.NewConnectionInfo(s.config.Listener, tlsState))
 
 	// core.NewConnection accepts any net.Conn (TCP or TLS). The session replaces
 	// the read deadline on every packet read; the write deadline is applied per

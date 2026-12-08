@@ -47,10 +47,11 @@ func NewGRPCClient(httpClient *http.Client, baseURL string, opts ...Option) *GRP
 // Authenticate calls the remote AuthService.Authenticate RPC.
 func (c *GRPCClient) Authenticate(ctx context.Context, clientID, username, secret string) (*broker.AuthnResult, error) {
 	req := connect.NewRequest(&authv1.AuthnReq{
-		ClientId: clientID,
-		Username: username,
-		Password: secret,
-		Protocol: c.Protocol,
+		ClientId:   clientID,
+		Username:   username,
+		Password:   secret,
+		Protocol:   c.Protocol,
+		Connection: grpcConnectionInfo(ctx),
 	})
 
 	result, err := c.retryWithBackoff(ctx, func() (any, error) {
