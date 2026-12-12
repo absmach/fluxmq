@@ -322,7 +322,7 @@ func (b *Broker) distributeLocal(ctx context.Context, msg *message.Envelope, sco
 			if sub.Options.NoLocal && clientID == msg.BrokerMeta.Source.ClientID {
 				continue
 			}
-			if broker.IsAMQP091Client(clientID) || broker.IsAMQP1Client(clientID) {
+			if broker.IsAMQP091Client(clientID) || broker.IsAMQP1Client(clientID) || broker.IsCoAPClient(clientID) {
 				if scope.crossProtocol && b.crossDeliver != nil {
 					b.crossDeliver(ctx, clientID, msg.Topic, msg.PayloadBytes(), sub.QoS, message.ProjectProperties(msg, message.TrustedServiceProjection))
 				}

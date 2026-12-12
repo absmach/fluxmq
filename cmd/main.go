@@ -1098,7 +1098,16 @@ func main() {
 	// Local pub/sub dispatcher: routes pub/sub messages to the correct protocol broker
 	// based on client ID prefix. Must live outside the queue block so it is always wired
 	// even when the queue manager is not configured.
+	// CoAP observers of every CoAP listener (RFC 7641). An observation is a
+	// subscription in the shared router, announced to the cluster.
+	coapObservations := coap.NewObservations(sharedRouter, cl, logger)
+	defer coapObservations.Close()
+
 	crossDeliver := corebroker.CrossDeliverFunc(func(ctx context.Context, clientID string, topic string, payload []byte, qos byte, props map[string]string) {
+		if corebroker.IsCoAPClient(clientID) {
+			coapObservations.Deliver(ctx, clientID, topic, payload, qos, props)
+			return
+		}
 		if amqp1broker.IsAMQPClient(clientID) {
 			amqpBroker.LocalDeliverPubSub(ctx, clientID, topic, payload, qos, props)
 			return
@@ -1133,6 +1142,7 @@ func main() {
 	// Set message handler and forward publish handler on cluster if it's an etcd cluster
 	if etcdCluster != nil {
 		dispatcher := wiring.NewMessageDispatcher(b, amqpBroker, amqp091Broker)
+		dispatcher.SetCoAP(coapObservations)
 		etcdCluster.SetMessageHandler(dispatcher)
 		etcdCluster.SetForwardPublishHandler(dispatcher)
 	}
@@ -1312,6 +1322,7 @@ func main() {
 			Address:         slot.cfg.Addr,
 			ShutdownTimeout: cfg.Server.ShutdownTimeout,
 			TLSConfig:       dtlsCfg,
+			Observations:    coapObservations,
 		}
 		coapServer := coap.New(coapCfg, b, logger)
 

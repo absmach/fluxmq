@@ -132,3 +132,34 @@ func TestMessageDispatcherForwardPublishPreservesProperties(t *testing.T) {
 		t.Fatalf("expected amqp091 forward to preserve client_id property, got %+v", amqp091.forwardMsgs)
 	}
 }
+
+// Messages for CoAP observers go to the CoAP handler, never to an MQTT
+// session of the same name, and every forwarded publish reaches it.
+func TestMessageDispatcherRoutesCoAPObservers(t *testing.T) {
+	mqtt := &fakeMQTTClusterHandler{}
+	coap := &fakeAMQPForwardHandler{}
+	d := NewMessageDispatcher(mqtt, &fakeAMQPForwardHandler{}, &fakeAMQPForwardHandler{})
+
+	// Without a CoAP handler the message is dropped, not handed to MQTT.
+	if err := d.DeliverToClient(context.Background(), "coap:observe/127.0.0.1:5683/01/1", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("coap delivery failed: %v", err)
+	}
+	if len(mqtt.deliverCalls) != 0 {
+		t.Fatalf("coap message routed to mqtt: %v", mqtt.deliverCalls)
+	}
+
+	d.SetCoAP(coap)
+	if err := d.DeliverToClient(context.Background(), "coap:observe/127.0.0.1:5683/01/1", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("coap delivery failed: %v", err)
+	}
+	if len(coap.deliverCalls) != 1 || len(mqtt.deliverCalls) != 0 {
+		t.Fatalf("expected coap route, got coap=%v mqtt=%v", coap.deliverCalls, mqtt.deliverCalls)
+	}
+
+	if err := d.ForwardPublish(context.Background(), message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("forward failed: %v", err)
+	}
+	if len(coap.forwardMsgs) != 1 {
+		t.Fatalf("expected coap forward, got %d", len(coap.forwardMsgs))
+	}
+}
