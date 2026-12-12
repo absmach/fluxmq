@@ -18,6 +18,12 @@ const (
 // CrossDeliverFunc delivers a pub/sub message to a client in another protocol broker.
 type CrossDeliverFunc func(ctx context.Context, clientID string, topic string, payload []byte, qos byte, props map[string]string)
 
+// IsCoAPClient returns true when the client ID belongs to a CoAP client. Only
+// CoAP observations hold subscriptions.
+func IsCoAPClient(clientID string) bool {
+	return strings.HasPrefix(clientID, CoAPClientPrefix)
+}
+
 // IsAMQP091Client returns true when the client ID belongs to an AMQP 0.9.1 connection.
 func IsAMQP091Client(clientID string) bool {
 	return strings.HasPrefix(clientID, AMQP091ClientPrefix)

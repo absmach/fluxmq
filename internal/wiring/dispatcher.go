@@ -9,6 +9,7 @@ import (
 
 	amqpbroker "github.com/absmach/fluxmq/amqp/broker"
 	amqp1broker "github.com/absmach/fluxmq/amqp1/broker"
+	corebroker "github.com/absmach/fluxmq/broker"
 	"github.com/absmach/fluxmq/cluster"
 	"github.com/absmach/fluxmq/message"
 	clusterv1 "github.com/absmach/fluxmq/pkg/proto/cluster/v1"
@@ -30,11 +31,18 @@ type amqp091ForwardHandler interface {
 	ForwardPublish(ctx context.Context, msg *message.Envelope) error
 }
 
+// CoAPForwardHandler delivers cluster messages to this node's CoAP observers.
+type CoAPForwardHandler interface {
+	DeliverToClusterMessage(ctx context.Context, clientID string, msg *message.Envelope) error
+	ForwardPublish(ctx context.Context, msg *message.Envelope) error
+}
+
 // MessageDispatcher routes cluster-delivered messages to the appropriate protocol broker.
 type MessageDispatcher struct {
 	mqtt    mqttClusterHandler
 	amqp    amqp1ForwardHandler
 	amqp091 amqp091ForwardHandler
+	coap    CoAPForwardHandler
 }
 
 var (
@@ -51,6 +59,11 @@ func NewMessageDispatcher(mqtt mqttClusterHandler, amqp amqp1ForwardHandler, amq
 	}
 }
 
+// SetCoAP routes cluster messages for CoAP observers to h.
+func (d *MessageDispatcher) SetCoAP(h CoAPForwardHandler) {
+	d.coap = h
+}
+
 func (d *MessageDispatcher) DeliverToClient(ctx context.Context, clientID string, msg *message.Envelope) error {
 	defer message.Release(msg)
 	if amqp1broker.IsAMQPClient(clientID) {
@@ -58,6 +71,12 @@ func (d *MessageDispatcher) DeliverToClient(ctx context.Context, clientID string
 	}
 	if amqpbroker.IsAMQP091Client(clientID) {
 		return d.amqp091.DeliverToClusterMessage(ctx, clientID, msg)
+	}
+	if corebroker.IsCoAPClient(clientID) {
+		if d.coap == nil {
+			return nil
+		}
+		return d.coap.DeliverToClusterMessage(ctx, clientID, msg)
 	}
 	return d.mqtt.DeliverToClient(ctx, clientID, msg)
 }
@@ -73,6 +92,11 @@ func (d *MessageDispatcher) ForwardPublish(ctx context.Context, msg *message.Env
 	}
 	if err := d.amqp091.ForwardPublish(ctx, msg); err != nil {
 		errs = append(errs, err)
+	}
+	if d.coap != nil {
+		if err := d.coap.ForwardPublish(ctx, msg); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }

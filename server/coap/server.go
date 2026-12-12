@@ -16,15 +16,19 @@ import (
 	"github.com/absmach/fluxmq/internal/connguard"
 	"github.com/absmach/fluxmq/message"
 	"github.com/absmach/fluxmq/mqtt/broker"
+	"github.com/absmach/fluxmq/topics"
 	piondtls "github.com/pion/dtls/v3"
 	"github.com/plgd-dev/go-coap/v3/dtls"
+	dtlsServer "github.com/plgd-dev/go-coap/v3/dtls/server"
 	coapmsg "github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/noresponse"
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/net"
 	"github.com/plgd-dev/go-coap/v3/options"
+	"github.com/plgd-dev/go-coap/v3/pkg/runner/periodic"
 	"github.com/plgd-dev/go-coap/v3/udp"
+	udpServer "github.com/plgd-dev/go-coap/v3/udp/server"
 )
 
 // Config holds the CoAP server configuration.
@@ -34,6 +38,14 @@ type Config struct {
 
 	// DTLS configuration (if nil, runs plain UDP)
 	TLSConfig *piondtls.Config
+
+	// Observations holds the observers of every CoAP listener (RFC 7641).
+	// When nil, a GET with the Observe option is answered as a plain GET.
+	Observations *Observations
+
+	// ObserveKeepAlive is how long a session holding observations may stay
+	// silent before the server pings it. Zero means two minutes.
+	ObserveKeepAlive time.Duration
 }
 
 func buildPublishMessage(topic string, data []byte, clientID, externalID, contentType string) *message.Envelope {
@@ -49,6 +61,12 @@ type Server struct {
 	broker *broker.Broker
 	logger *slog.Logger
 	mux    *mux.Router
+
+	// idleTimeout is how long a session without observations may stay
+	// silent, and checkInterval how often sessions are checked; tests
+	// shorten them. A zero checkInterval keeps go-coap's.
+	idleTimeout   time.Duration
+	checkInterval time.Duration
 }
 
 func authFromQuery(r *mux.Message, remoteAddr string) (clientID, username, password string) {
@@ -90,11 +108,13 @@ func New(cfg Config, b *broker.Broker, logger *slog.Logger) *Server {
 		broker: b,
 		logger: logger,
 		mux:    mux.NewRouter(),
+
+		idleTimeout: defaultSessionIdleTimeout,
 	}
 
 	s.mux.Handle("/mqtt/publish/{topic}", mux.HandlerFunc(s.guarded(s.handlePublish))) //nolint:errcheck // route registration; only fails on duplicate paths which would be a programming error
 	s.mux.Handle("/health", mux.HandlerFunc(s.guarded(s.handleHealth)))                //nolint:errcheck // route registration; only fails on duplicate paths which would be a programming error
-	s.mux.DefaultHandleFunc(s.guarded(s.handlePublish))
+	s.mux.DefaultHandleFunc(s.guarded(s.handleTopic))
 
 	return s
 }
@@ -121,7 +141,11 @@ func (s *Server) listenUDP(ctx context.Context) error {
 // serveUDP serves CoAP on conn, which is already bound, until ctx is
 // cancelled.
 func (s *Server) serveUDP(ctx context.Context, conn *net.UDPConn) error {
-	server := udp.NewServer(options.WithMux(s.mux))
+	opts := []udpServer.Option{options.WithMux(s.mux), s.sessionMonitor()}
+	if s.checkInterval > 0 {
+		opts = append(opts, options.WithPeriodicRunner(periodic.New(ctx.Done(), s.checkInterval)))
+	}
+	server := udp.NewServer(opts...)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -158,7 +182,11 @@ func (s *Server) listenDTLS(ctx context.Context) error {
 		return fmt.Errorf("failed to create DTLS listener: %w", err)
 	}
 
-	server := dtls.NewServer(options.WithMux(s.mux))
+	opts := []dtlsServer.Option{options.WithMux(s.mux), s.sessionMonitor()}
+	if s.checkInterval > 0 {
+		opts = append(opts, options.WithPeriodicRunner(periodic.New(ctx.Done(), s.checkInterval)))
+	}
+	server := dtls.NewServer(opts...)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -181,6 +209,142 @@ func (s *Server) listenDTLS(ctx context.Context) error {
 		s.logger.Info("coap_dtls_server_stopped")
 		return nil
 	}
+}
+
+// sessionMonitor keeps sessions that hold observations open while their
+// endpoints still answer, and drops the others when they fall silent.
+func (s *Server) sessionMonitor() sessionMonitorOption {
+	opt := sessionMonitorOption{
+		idleTimeout: s.idleTimeout,
+		keepAlive:   s.config.ObserveKeepAlive,
+	}
+	if opt.keepAlive <= 0 {
+		opt.keepAlive = defaultObserveKeepAlive
+	}
+	if s.config.Observations != nil {
+		opt.observing = s.config.Observations.observing
+	}
+	return opt
+}
+
+// handleTopic serves a request on a topic path: GET reads the topic and,
+// with the Observe option, registers or cancels an observation of it
+// (RFC 7641); any other method publishes to it.
+func (s *Server) handleTopic(w mux.ResponseWriter, r *mux.Message) {
+	if r.Code() == codes.GET {
+		s.handleRead(w, r)
+		return
+	}
+	s.handlePublish(w, r)
+}
+
+// handleRead answers a GET on a topic with its retained message. With
+// Observe 0 it also registers the client as an observer, which then receives
+// every message published on the topic, or on any topic the path matches as
+// an MQTT filter; with Observe 1 it cancels that observation first.
+func (s *Server) handleRead(w mux.ResponseWriter, r *mux.Message) {
+	path, err := r.Options().Path()
+	if err != nil {
+		s.sendResponse(w, codes.BadRequest, "invalid path")
+		return
+	}
+	filter := strings.TrimPrefix(path, "/")
+	switch {
+	case filter == "":
+		s.sendResponse(w, codes.BadRequest, "topic is required in path")
+		return
+	case filter == "mqtt" || strings.HasPrefix(filter, "mqtt/"):
+		s.sendResponse(w, codes.BadRequest, "invalid path")
+		return
+	}
+
+	observe, observeErr := r.Options().Observe()
+	register := observeErr == nil && observe == 0
+	if observeErr == nil && observe == 1 && s.config.Observations != nil {
+		s.config.Observations.deregister(w.Conn(), r.Token())
+	}
+
+	filter, ok := s.authorizeRead(w, r, filter)
+	if !ok {
+		return
+	}
+
+	var seq uint32
+	if register && s.config.Observations != nil {
+		// A server that cannot add the observer answers as to a plain GET,
+		// without the Observe option (RFC 7641 section 4.1).
+		seq, err = s.config.Observations.register(w.Conn(), r.Token(), filter)
+		if err != nil {
+			s.logger.Warn("coap_observe_register_failed",
+				slog.String("filter", filter),
+				slog.String("error", err.Error()))
+			register = false
+		}
+	} else {
+		register = false
+	}
+
+	// An observe request, registration or cancellation, is answered 2.05 even
+	// with nothing retained: clients take any other code as a failure.
+	payload, contentType, found := s.retained(filter)
+	if observeErr != nil && !found {
+		s.sendResponse(w, codes.NotFound, "no retained message")
+		return
+	}
+	cf, hasCF := mediaType(contentType)
+	if !hasCF {
+		cf = coapmsg.AppOctets
+	}
+	if err := w.SetResponse(codes.Content, cf, bytes.NewReader(payload)); err != nil && !errors.Is(err, noresponse.ErrMessageNotInterested) {
+		s.logger.Error("coap_send_response_error", slog.String("error", err.Error()))
+		return
+	}
+	if register {
+		w.Message().SetObserve(seq)
+	}
+}
+
+// authorizeRead authenticates the client and checks that it may subscribe to
+// filter. It returns the filter as the subscribe hooks left it, or reports
+// false once it has answered the request.
+func (s *Server) authorizeRead(w mux.ResponseWriter, r *mux.Message, filter string) (string, bool) {
+	if err := topics.ValidateTopicFilter(filter); err != nil {
+		s.sendResponse(w, codes.BadRequest, "invalid topic")
+		return "", false
+	}
+
+	remoteAddr := ""
+	if addr := w.Conn().RemoteAddr(); addr != nil {
+		remoteAddr = addr.String()
+	}
+	clientID, username, password := authFromQuery(r, remoteAddr)
+	ctx := corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolCoAP)
+	authenticated, externalID, err := s.broker.Authenticate(ctx, clientID, username, password)
+	if err != nil || !authenticated {
+		s.logger.Warn("coap_read_auth_failed", slog.String("client_id", clientID), slog.String("filter", filter))
+		s.sendResponse(w, codes.Unauthorized, "unauthorized")
+		return "", false
+	}
+	filter, _, ok := s.broker.ApplySubscribeHooks(ctx, clientID, externalID, corebroker.HookProtocolCoAP, filter, 0)
+	if !ok || !s.broker.CanSubscribe(ctx, clientID, filter) {
+		s.logger.Warn("coap_read_forbidden", slog.String("client_id", clientID), slog.String("filter", filter))
+		s.sendResponse(w, codes.Forbidden, "forbidden")
+		return "", false
+	}
+	return filter, true
+}
+
+// retained returns the retained message of topic. A filter with wildcards
+// names no single message, so it has none.
+func (s *Server) retained(topic string) ([]byte, string, bool) {
+	if strings.ContainsAny(topic, "+#") {
+		return nil, "", false
+	}
+	msgs, err := s.broker.GetRetainedMatching(topic)
+	if err != nil || len(msgs) == 0 {
+		return nil, "", false
+	}
+	return msgs[0].PayloadBytes(), msgs[0].PublisherMeta.ContentType, true
 }
 
 func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {

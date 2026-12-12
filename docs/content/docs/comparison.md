@@ -11,7 +11,7 @@ This document provides a basic, evergreen comparison guide without hard claims a
 
 ## FluxMQ Snapshot (from current codebase)
 
-- **Protocols**: MQTT 3.1.1/5.0 (TCP, WebSocket), HTTP publish bridge, CoAP publish bridge, AMQP 1.0 and AMQP 0.9.1
+- **Protocols**: MQTT 3.1.1/5.0 (TCP, WebSocket), HTTP publish bridge, CoAP bridge with Observe, AMQP 1.0 and AMQP 0.9.1
 - **Queues**: Durable queues, consumer groups, ack/nack/reject; stream queues supported; retention policies (time/size/message count)
 - **DLQ**: Handler exists, automatic DLQ routing not wired yet
 - **Clustering**: Embedded etcd coordination, gRPC routing, session takeover, hybrid retained storage, optional Raft for queue appends
