@@ -260,13 +260,13 @@ func (s *Server) handleRead(w mux.ResponseWriter, r *mux.Message) {
 
 	observe, observeErr := r.Options().Observe()
 	register := observeErr == nil && observe == 0
-	if observeErr == nil && observe == 1 && s.config.Observations != nil {
-		s.config.Observations.deregister(w.Conn(), r.Token())
-	}
 
 	filter, ok := s.authorizeRead(w, r, filter)
 	if !ok {
 		return
+	}
+	if observeErr == nil && observe == 1 && s.config.Observations != nil {
+		s.config.Observations.deregister(w.Conn(), r.Token())
 	}
 
 	var seq uint32

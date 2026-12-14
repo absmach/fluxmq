@@ -65,6 +65,10 @@ Notes:
   ones: an observation reports the current state of a resource, not every
   change.
 - One endpoint can hold up to 32 observations.
+- When the server cannot register an observation, for example because the
+  cluster cannot record it, it answers as to a plain `GET`, without the
+  Observe option, and sends no notifications.
+- Cancelling with Observe `1` needs the same credentials as registering.
 - A session that holds observations is kept open while the client is silent.
   The server pings it after two minutes of silence and closes it only when
   the ping goes unanswered. Sessions without observations close after 16

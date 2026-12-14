@@ -43,11 +43,16 @@ const (
 
 	// observeSequenceMask keeps the Observe sequence to its 24 bits.
 	observeSequenceMask = 1<<24 - 1
+
+	// clusterOpTimeout bounds each cluster call made to add or remove an
+	// observation.
+	clusterOpTimeout = 5 * time.Second
 )
 
 var (
 	errTooManyObservations = errors.New("too many observations on this endpoint")
 	errObservationsClosed  = errors.New("observations closed")
+	errObservationEnded    = errors.New("observation ended while it was being registered")
 )
 
 // SubscriptionRouter is the broker's shared subscription router. An
@@ -59,8 +64,13 @@ type SubscriptionRouter interface {
 }
 
 // SubscriptionCluster announces subscriptions to the other nodes, so a
-// message published there is routed to this node's observers.
+// message published there is routed to this node's observers. The cluster
+// routes a publish to the node that owns the subscriber, so each observation
+// also claims its ID for this node.
 type SubscriptionCluster interface {
+	NodeID() string
+	AcquireSession(ctx context.Context, clientID, nodeID string) error
+	ReleaseSession(ctx context.Context, clientID string) error
 	AddSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error
 	RemoveSubscription(ctx context.Context, clientID, filter string) error
 }
@@ -142,24 +152,60 @@ func (o *Observations) observationID(conn mux.Conn, token coapmsg.Token) string 
 // observation, as a client re-registering expects (RFC 7641 section 3.3.1).
 // It returns the sequence number for the registration's response.
 func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter string) (uint32, error) {
+	obs, old, hook, err := o.add(conn, token, filter)
+	if err != nil {
+		return 0, err
+	}
+	if old != nil {
+		o.unsubscribe(old)
+	}
+	if hook {
+		// A connection that goes away, whether the client closed it, the
+		// server stopped, or it stopped answering, takes its observations
+		// with it.
+		conn.AddOnClose(func() { o.removeConn(conn) })
+	}
+
+	if err := o.subscribe(obs); err != nil {
+		o.end(obs)
+		return 0, err
+	}
+	// go-coap drops a close hook added after the connection closed, and a
+	// close or cancel that ran while the subscription was being made found
+	// nothing to unsubscribe. Either way the subscription is undone here.
+	if conn.Context().Err() != nil {
+		o.removeConn(conn)
+	}
+	if !o.registered(obs) {
+		o.unsubscribe(obs)
+		return 0, errObservationEnded
+	}
+
+	seq := obs.seq // read before the sender starts advancing it
+	go o.send(obs)
+	return seq, nil
+}
+
+// add indexes a new observation, replacing old, the one conn held under
+// token, if any. hook reports whether conn still needs its close hook.
+func (o *Observations) add(conn mux.Conn, token coapmsg.Token, filter string) (obs, old *observation, hook bool, err error) {
 	id := o.observationID(conn, token)
 	key := string(token)
 
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	if o.closed {
-		o.mu.Unlock()
-		return 0, errObservationsClosed
+		return nil, nil, false, errObservationsClosed
 	}
 	perConn := o.byConn[conn]
-	old := perConn[key]
+	old = perConn[key]
 	if old == nil && len(perConn) >= maxObservationsPerConn {
-		o.mu.Unlock()
-		return 0, errTooManyObservations
+		return nil, nil, false, errTooManyObservations
 	}
 	if old != nil {
 		o.removeLocked(old)
 	}
-	obs := &observation{
+	obs = &observation{
 		id:     id,
 		filter: filter,
 		conn:   conn,
@@ -176,31 +222,42 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 	o.byID[id] = obs
 	_, hooked := o.hooked[conn]
 	o.hooked[conn] = struct{}{}
+	return obs, old, !hooked, nil
+}
+
+// subscribe adds obs to the router and, on a cluster, claims its ID for this
+// node and announces its subscription. An observation the cluster does not
+// know about would get only this node's messages, so a cluster failure fails
+// the registration.
+func (o *Observations) subscribe(obs *observation) error {
+	if err := o.router.Subscribe(obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
+		return err
+	}
+	if o.cluster == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clusterOpTimeout)
+	defer cancel()
+	if err := o.cluster.AcquireSession(ctx, obs.id, o.cluster.NodeID()); err != nil {
+		return err
+	}
+	return o.cluster.AddSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{})
+}
+
+// registered reports whether obs is still registered.
+func (o *Observations) registered(obs *observation) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.byID[obs.id] == obs
+}
+
+// end removes obs and undoes its subscription, whether or not it was still
+// registered. Undoing a subscription that was never made is harmless.
+func (o *Observations) end(obs *observation) {
+	o.mu.Lock()
+	o.removeLocked(obs)
 	o.mu.Unlock()
-
-	if old != nil {
-		o.unsubscribe(old)
-	}
-	if !hooked {
-		// A connection that goes away, whether the client closed it, the
-		// server stopped, or it stopped answering, takes its observations
-		// with it.
-		conn.AddOnClose(func() { o.removeConn(conn) })
-	}
-
-	if err := o.router.Subscribe(id, filter, 0, storage.SubscribeOptions{}); err != nil {
-		o.remove(obs)
-		return 0, err
-	}
-	if o.cluster != nil {
-		if err := o.cluster.AddSubscription(context.Background(), id, filter, 0, storage.SubscribeOptions{}); err != nil {
-			o.logger.Error("coap_observe_cluster_subscribe_failed", slog.String("filter", filter), slog.String("error", err.Error()))
-		}
-	}
-
-	seq := obs.seq // read before the sender starts advancing it
-	go o.send(obs)
-	return seq, nil
+	o.unsubscribe(obs)
 }
 
 // deregister ends the observation conn holds under token, if any.
@@ -272,10 +329,16 @@ func (o *Observations) unsubscribe(obs *observation) {
 	if err := o.router.Unsubscribe(obs.id, obs.filter); err != nil {
 		o.logger.Debug("coap_observe_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
-	if o.cluster != nil {
-		if err := o.cluster.RemoveSubscription(context.Background(), obs.id, obs.filter); err != nil {
-			o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
-		}
+	if o.cluster == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clusterOpTimeout)
+	defer cancel()
+	if err := o.cluster.RemoveSubscription(ctx, obs.id, obs.filter); err != nil {
+		o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
+	}
+	if err := o.cluster.ReleaseSession(ctx, obs.id); err != nil {
+		o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
 }
 
