@@ -1104,7 +1104,7 @@ func main() {
 	defer coapObservations.Close()
 
 	crossDeliver := corebroker.CrossDeliverFunc(func(ctx context.Context, clientID string, topic string, payload []byte, qos byte, props map[string]string) {
-		if corebroker.IsCoAPClient(clientID) {
+		if corebroker.IsCoAPObserver(clientID) {
 			coapObservations.Deliver(ctx, clientID, topic, payload, qos, props)
 			return
 		}

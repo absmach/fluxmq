@@ -86,3 +86,34 @@ func TestForwardPublishDoesNotCrossDeliverToAMQP091(t *testing.T) {
 		t.Fatalf("expected 0 cross-deliver calls on ForwardPublish, got %d", calls)
 	}
 }
+
+// Only CoAP observations are cross-delivered. An MQTT client whose ID starts
+// with "coap:" stays an MQTT subscriber.
+func TestPublishCrossDeliversOnlyToCoAPObservers(t *testing.T) {
+	cases := []struct {
+		name      string
+		clientID  string
+		wantCalls int
+	}{
+		{name: "coap_observer", clientID: corebroker.CoAPObserverPrefix + "127.0.0.1:5683/01/1", wantCalls: 1},
+		{name: "mqtt_client_named_coap", clientID: "coap:sensor-01", wantCalls: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewBroker(nil, nil)
+			t.Cleanup(func() { b.Close() })
+			if err := b.router.Subscribe(tc.clientID, "telemetry/#", 0, storage.SubscribeOptions{}); err != nil {
+				t.Fatalf("subscribe failed: %v", err)
+			}
+			calls := 0
+			b.SetCrossDeliver(func(context.Context, string, string, []byte, byte, map[string]string) { calls++ })
+
+			if err := b.Publish(context.Background(), message.NewDelivery(testTelemetryRoom, []byte("x"), 0, false)); err != nil {
+				t.Fatalf("Publish failed: %v", err)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("expected %d cross-deliver calls, got %d", tc.wantCalls, calls)
+			}
+		})
+	}
+}

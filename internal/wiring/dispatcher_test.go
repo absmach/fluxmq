@@ -163,3 +163,19 @@ func TestMessageDispatcherRoutesCoAPObservers(t *testing.T) {
 		t.Fatalf("expected coap forward, got %d", len(coap.forwardMsgs))
 	}
 }
+
+// Only CoAP observations take the CoAP route. An MQTT client may use any
+// other ID that starts with "coap:".
+func TestMessageDispatcherKeepsCoAPNamedMQTTClients(t *testing.T) {
+	mqtt := &fakeMQTTClusterHandler{}
+	coap := &fakeAMQPForwardHandler{}
+	d := NewMessageDispatcher(mqtt, &fakeAMQPForwardHandler{}, &fakeAMQPForwardHandler{})
+	d.SetCoAP(coap)
+
+	if err := d.DeliverToClient(context.Background(), "coap:sensor-01", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("delivery failed: %v", err)
+	}
+	if len(mqtt.deliverCalls) != 1 || len(coap.deliverCalls) != 0 {
+		t.Fatalf("expected mqtt route, got coap=%v mqtt=%v", coap.deliverCalls, mqtt.deliverCalls)
+	}
+}

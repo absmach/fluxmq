@@ -103,7 +103,7 @@ func TestObservationOwnsItsIDInCluster(t *testing.T) {
 	obs, _ := newClusterObservations(t, cl)
 	conn := newStubConn()
 
-	_, err := obs.register(conn, message.Token{1}, observeTopic)
+	_, _, err := obs.register(conn, message.Token{1}, observeTopic)
 	require.NoError(t, err)
 
 	owners, subs, _ := cl.state()
@@ -137,7 +137,7 @@ func TestObservationFailsWhenClusterRefuses(t *testing.T) {
 			cl.acquireErr, cl.addErr = tc.acquireErr, tc.addErr
 			obs, r := newClusterObservations(t, cl)
 
-			_, err := obs.register(newStubConn(), message.Token{1}, observeTopic)
+			_, _, err := obs.register(newStubConn(), message.Token{1}, observeTopic)
 			require.ErrorIs(t, err, errClusterDown)
 
 			assert.Equal(t, 0, routerObservers(t, r))
@@ -169,7 +169,7 @@ func TestObservationOnClosedSessionIsUndone(t *testing.T) {
 	obs, r := newClusterObservations(t, cl)
 	conn := newClosedConn()
 
-	_, err := obs.register(conn, message.Token{1}, observeTopic)
+	_, _, err := obs.register(conn, message.Token{1}, observeTopic)
 	require.ErrorIs(t, err, errObservationEnded)
 
 	assert.Equal(t, 0, routerObservers(t, r))

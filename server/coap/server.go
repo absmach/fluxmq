@@ -273,12 +273,16 @@ func (s *Server) handleRead(w mux.ResponseWriter, r *mux.Message) {
 	if register && s.config.Observations != nil {
 		// A server that cannot add the observer answers as to a plain GET,
 		// without the Observe option (RFC 7641 section 4.1).
-		seq, err = s.config.Observations.register(w.Conn(), r.Token(), filter)
+		var start func()
+		seq, start, err = s.config.Observations.register(w.Conn(), r.Token(), filter)
 		if err != nil {
 			s.logger.Warn("coap_observe_register_failed",
 				slog.String("filter", filter),
 				slog.String("error", err.Error()))
 			register = false
+		} else {
+			// Sending starts once go-coap has the response to write.
+			defer start()
 		}
 	} else {
 		register = false

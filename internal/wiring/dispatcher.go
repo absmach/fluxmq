@@ -72,7 +72,7 @@ func (d *MessageDispatcher) DeliverToClient(ctx context.Context, clientID string
 	if amqpbroker.IsAMQP091Client(clientID) {
 		return d.amqp091.DeliverToClusterMessage(ctx, clientID, msg)
 	}
-	if corebroker.IsCoAPClient(clientID) {
+	if corebroker.IsCoAPObserver(clientID) {
 		if d.coap == nil {
 			return nil
 		}

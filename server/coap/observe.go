@@ -10,7 +10,6 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,11 +23,6 @@ import (
 )
 
 const (
-	// observeClientPrefix marks the router entries of CoAP observations. Each
-	// observation gets its own entry: one endpoint may observe several topics,
-	// each under its own token.
-	observeClientPrefix = corebroker.CoAPClientPrefix + "observe/"
-
 	// maxObservationsPerConn bounds what one endpoint can hold open.
 	maxObservationsPerConn = 32
 
@@ -133,7 +127,7 @@ func NewObservations(router SubscriptionRouter, cluster SubscriptionCluster, log
 
 // IsObserver reports whether clientID names a CoAP observation.
 func IsObserver(clientID string) bool {
-	return strings.HasPrefix(clientID, observeClientPrefix)
+	return corebroker.IsCoAPObserver(clientID)
 }
 
 // observationID names an observation in the router. The address and token
@@ -144,17 +138,21 @@ func (o *Observations) observationID(conn mux.Conn, token coapmsg.Token) string 
 	if addr := conn.RemoteAddr(); addr != nil {
 		remote = addr.String()
 	}
-	return observeClientPrefix + remote + "/" + hex.EncodeToString(token) + "/" + strconv.FormatUint(o.nextID.Add(1), 10)
+	return corebroker.CoAPObserverPrefix + remote + "/" + hex.EncodeToString(token) + "/" + strconv.FormatUint(o.nextID.Add(1), 10)
 }
 
 // register starts an observation of filter by the endpoint behind conn under
 // token. A registration with a token already in use on conn replaces that
 // observation, as a client re-registering expects (RFC 7641 section 3.3.1).
-// It returns the sequence number for the registration's response.
-func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter string) (uint32, error) {
+// It returns the sequence number for the registration's response, and start,
+// which starts sending notifications. Messages published before start is
+// called wait for it, so the handler calls start once it has built the
+// registration's response, and no notification overtakes that response
+// while it is being built.
+func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter string) (seq uint32, start func(), err error) {
 	obs, old, hook, err := o.add(conn, token, filter)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if old != nil {
 		o.unsubscribe(old)
@@ -168,7 +166,7 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 
 	if err := o.subscribe(obs); err != nil {
 		o.end(obs)
-		return 0, err
+		return 0, nil, err
 	}
 	// go-coap drops a close hook added after the connection closed, and a
 	// close or cancel that ran while the subscription was being made found
@@ -178,12 +176,10 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 	}
 	if !o.registered(obs) {
 		o.unsubscribe(obs)
-		return 0, errObservationEnded
+		return 0, nil, errObservationEnded
 	}
 
-	seq := obs.seq // read before the sender starts advancing it
-	go o.send(obs)
-	return seq, nil
+	return obs.seq, func() { go o.send(obs) }, nil
 }
 
 // add indexes a new observation, replacing old, the one conn held under
@@ -204,6 +200,8 @@ func (o *Observations) add(conn mux.Conn, token coapmsg.Token, filter string) (o
 	}
 	if old != nil {
 		o.removeLocked(old)
+		// Removing the connection's only observation drops its map.
+		perConn = o.byConn[conn]
 	}
 	obs = &observation{
 		id:     id,

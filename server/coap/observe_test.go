@@ -315,14 +315,14 @@ func TestObservationsPerConnectionAreBounded(t *testing.T) {
 	env := newObserveEnv(t, Config{})
 	conn := newStubConn()
 	for i := range maxObservationsPerConn {
-		_, err := env.observations.register(conn, message.Token{byte(i)}, observeTopic)
+		_, _, err := env.observations.register(conn, message.Token{byte(i)}, observeTopic)
 		require.NoError(t, err)
 	}
-	_, err := env.observations.register(conn, message.Token{0xff}, observeTopic)
+	_, _, err := env.observations.register(conn, message.Token{0xff}, observeTopic)
 	require.ErrorIs(t, err, errTooManyObservations)
 
 	// Re-registering a token replaces its observation, so it is not refused.
-	_, err = env.observations.register(conn, message.Token{0}, observeTopic)
+	_, _, err = env.observations.register(conn, message.Token{0}, observeTopic)
 	require.NoError(t, err)
 	assert.Equal(t, maxObservationsPerConn, env.observers(t, observeTopic))
 }
@@ -367,10 +367,66 @@ func TestObservationsHookEachConnectionOnce(t *testing.T) {
 	env := newObserveEnv(t, Config{})
 	conn := &closeCountingConn{stubConn: newStubConn()}
 	for range 5 {
-		_, err := env.observations.register(conn, message.Token{1}, observeTopic)
+		_, _, err := env.observations.register(conn, message.Token{1}, observeTopic)
 		require.NoError(t, err)
 		env.observations.deregister(conn, message.Token{1})
 	}
 	assert.Equal(t, 1, conn.hooks)
 	assert.Equal(t, 0, env.observers(t, observeTopic))
+}
+
+// Re-registering the token of a connection's only observation replaces it,
+// and the replacement can still be found, cancelled and cleaned up.
+func TestReRegisteredObservationCanBeCancelled(t *testing.T) {
+	env := newObserveEnv(t, Config{})
+	conn := newStubConn()
+	for range 2 {
+		_, _, err := env.observations.register(conn, message.Token{1}, observeTopic)
+		require.NoError(t, err)
+	}
+	assert.True(t, env.observations.observing(conn))
+	assert.Equal(t, 1, env.observers(t, observeTopic))
+
+	env.observations.deregister(conn, message.Token{1})
+	assert.False(t, env.observations.observing(conn))
+	assert.Equal(t, 0, env.observers(t, observeTopic))
+}
+
+// notifyingConn reports the body of every message written to it.
+type notifyingConn struct {
+	*stubConn
+	bodies chan string
+}
+
+func (c *notifyingConn) WriteMessage(req *pool.Message) error {
+	b, err := req.ReadBody()
+	if err != nil {
+		return err
+	}
+	c.bodies <- string(b)
+	return nil
+}
+
+// A message published while the registration's response is being built
+// waits for it: no notification is sent before start.
+func TestNotificationsWaitForRegistrationResponse(t *testing.T) {
+	env := newObserveEnv(t, Config{})
+	conn := &notifyingConn{stubConn: newStubConn(), bodies: make(chan string, 1)}
+
+	_, start, err := env.observations.register(conn, message.Token{1}, observeTopic)
+	require.NoError(t, err)
+	env.publish(t, observeTopic, "25.0", false)
+	select {
+	case b := <-conn.bodies:
+		t.Fatalf("notification %q sent before the registration response", b)
+	case <-time.After(observeNothing):
+	}
+
+	start()
+	select {
+	case b := <-conn.bodies:
+		assert.Equal(t, "25.0", b)
+	case <-time.After(observeWait):
+		t.Fatal("no notification after start")
+	}
 }
