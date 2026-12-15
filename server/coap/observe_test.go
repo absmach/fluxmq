@@ -21,6 +21,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
+	"github.com/plgd-dev/go-coap/v3/net/responsewriter"
 	udpclient "github.com/plgd-dev/go-coap/v3/udp/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -428,5 +429,32 @@ func TestNotificationsWaitForRegistrationResponse(t *testing.T) {
 		assert.Equal(t, "25.0", b)
 	case <-time.After(observeWait):
 		t.Fatal("no notification after start")
+	}
+}
+
+// Notifications start only once go-coap has written the registration's
+// response. A request served without that hook starts them at once.
+func TestNotificationsStartAfterResponseIsWritten(t *testing.T) {
+	cases := []struct {
+		name         string
+		postWrite    bool
+		startedEarly bool
+	}{
+		{name: "after_write", postWrite: true, startedEarly: false},
+		{name: "no_post_write_hook", postWrite: false, startedEarly: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, afterWrite := context.Background(), func() {}
+			if tc.postWrite {
+				ctx, afterWrite = responsewriter.WithPostWriteCallbacks(ctx)
+			}
+			started := false
+			startAfterResponse(&mux.Message{Message: pool.NewMessage(ctx)}, func() { started = true })
+			assert.Equal(t, tc.startedEarly, started)
+
+			afterWrite()
+			assert.True(t, started)
+		})
 	}
 }

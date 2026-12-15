@@ -81,6 +81,14 @@ func (h *v5Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 			return ErrClientIDRequired
 		}
 	}
+	if corebroker.IsCoAPObserver(clientID) {
+		// The broker names CoAP observations with this prefix and routes
+		// their messages to CoAP, so an MQTT client using it would get none.
+		h.broker.telemetry.stats.IncrementProtocolErrors()
+		sendV5ConnAck(conn, false, v5.ConnAckInvalidClientID, nil) //nolint:errcheck // best-effort rejection reply before closing
+		conn.Close()
+		return ErrClientIDRejected
+	}
 
 	externalID, boundMTLS, err := h.broker.authenticateMQTTConnect(ctx, mqttConnectCredentials{
 		clientID:     clientID,

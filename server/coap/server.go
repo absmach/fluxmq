@@ -25,6 +25,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/noresponse"
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/net"
+	"github.com/plgd-dev/go-coap/v3/net/responsewriter"
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/pkg/runner/periodic"
 	"github.com/plgd-dev/go-coap/v3/udp"
@@ -269,23 +270,21 @@ func (s *Server) handleRead(w mux.ResponseWriter, r *mux.Message) {
 		s.config.Observations.deregister(w.Conn(), r.Token())
 	}
 
-	var seq uint32
+	var (
+		seq   uint32
+		start func()
+	)
 	if register && s.config.Observations != nil {
 		// A server that cannot add the observer answers as to a plain GET,
 		// without the Observe option (RFC 7641 section 4.1).
-		var start func()
 		seq, start, err = s.config.Observations.register(w.Conn(), r.Token(), filter)
 		if err != nil {
 			s.logger.Warn("coap_observe_register_failed",
 				slog.String("filter", filter),
 				slog.String("error", err.Error()))
-			register = false
 		} else {
-			// Sending starts once go-coap has the response to write.
-			defer start()
+			startAfterResponse(r, start)
 		}
-	} else {
-		register = false
 	}
 
 	// An observe request, registration or cancellation, is answered 2.05 even
@@ -299,12 +298,26 @@ func (s *Server) handleRead(w mux.ResponseWriter, r *mux.Message) {
 	if !hasCF {
 		cf = coapmsg.AppOctets
 	}
-	if err := w.SetResponse(codes.Content, cf, bytes.NewReader(payload)); err != nil && !errors.Is(err, noresponse.ErrMessageNotInterested) {
+	err = w.SetResponse(codes.Content, cf, bytes.NewReader(payload))
+	if err != nil && !errors.Is(err, noresponse.ErrMessageNotInterested) {
 		s.logger.Error("coap_send_response_error", slog.String("error", err.Error()))
+	}
+	if start == nil {
 		return
 	}
-	if register {
-		w.Message().SetObserve(seq)
+	if err != nil {
+		// No response will be written, so none can be overtaken.
+		start()
+		return
+	}
+	w.Message().SetObserve(seq)
+}
+
+// startAfterResponse runs start once go-coap has written the response to r,
+// whatever response that turns out to be, so no notification overtakes it.
+func startAfterResponse(r *mux.Message, start func()) {
+	if !responsewriter.AfterWrite(r.Context(), start) {
+		start()
 	}
 }
 

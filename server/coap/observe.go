@@ -145,10 +145,9 @@ func (o *Observations) observationID(conn mux.Conn, token coapmsg.Token) string 
 // token. A registration with a token already in use on conn replaces that
 // observation, as a client re-registering expects (RFC 7641 section 3.3.1).
 // It returns the sequence number for the registration's response, and start,
-// which starts sending notifications. Messages published before start is
-// called wait for it, so the handler calls start once it has built the
-// registration's response, and no notification overtakes that response
-// while it is being built.
+// which starts sending notifications; calls after the first do nothing.
+// Messages published before start wait for it, so the caller runs start once
+// the registration's response is written, and no notification overtakes it.
 func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter string) (seq uint32, start func(), err error) {
 	obs, old, hook, err := o.add(conn, token, filter)
 	if err != nil {
@@ -179,7 +178,8 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 		return 0, nil, errObservationEnded
 	}
 
-	return obs.seq, func() { go o.send(obs) }, nil
+	var once sync.Once
+	return obs.seq, func() { once.Do(func() { go o.send(obs) }) }, nil
 }
 
 // add indexes a new observation, replacing old, the one conn held under
