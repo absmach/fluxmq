@@ -91,6 +91,10 @@ func (c *testCluster) GetSubscriptionsForClient(_ context.Context, _ string) ([]
 	return nil, nil
 }
 
+func (c *testCluster) AddEphemeralSubscription(context.Context, string, string, byte, storage.SubscribeOptions) error {
+	return nil
+}
+
 func (c *testCluster) GetSubscribersForTopic(_ context.Context, _ string) ([]*storage.Subscription, error) {
 	return nil, nil
 }

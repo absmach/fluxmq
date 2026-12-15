@@ -13,10 +13,20 @@ const (
 	AMQP1ClientPrefix   = "amqp:"
 	HTTPClientPrefix    = "http:"
 	CoAPClientPrefix    = "coap:"
+
+	// CoAPObserverPrefix marks the subscriptions of CoAP observations. It is
+	// narrower than CoAPClientPrefix, which an MQTT client may use as an
+	// ordinary client ID.
+	CoAPObserverPrefix = CoAPClientPrefix + "observe/"
 )
 
 // CrossDeliverFunc delivers a pub/sub message to a client in another protocol broker.
 type CrossDeliverFunc func(ctx context.Context, clientID string, topic string, payload []byte, qos byte, props map[string]string)
+
+// IsCoAPObserver returns true when the client ID names a CoAP observation.
+func IsCoAPObserver(clientID string) bool {
+	return strings.HasPrefix(clientID, CoAPObserverPrefix)
+}
 
 // IsAMQP091Client returns true when the client ID belongs to an AMQP 0.9.1 connection.
 func IsAMQP091Client(clientID string) bool {

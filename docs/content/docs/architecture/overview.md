@@ -61,7 +61,7 @@ FluxMQ is a multi-protocol message broker built around a shared queue manager. M
 - **Transports and Bridges**: `server/`
   - `server/tcp`, `server/websocket` for MQTT
   - `server/http` HTTP publish bridge
-  - `server/coap` CoAP publish bridge
+  - `server/coap` CoAP bridge: publish and observe
   - `server/amqp`, `server/amqp1` for AMQP listeners
 
 - **Queue Manager**: `queue/` and `logstorage/`

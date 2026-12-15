@@ -6,6 +6,7 @@ package wiring
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/absmach/fluxmq/cluster"
@@ -20,6 +21,7 @@ type fakeMQTTClusterHandler struct {
 	deliverCalls []string
 	forwardMsgs  []*message.Envelope
 	forwardErr   error
+	leaseLost    []string
 }
 
 func (f *fakeMQTTClusterHandler) DeliverToClient(ctx context.Context, clientID string, msg *message.Envelope) error {
@@ -36,7 +38,9 @@ func (f *fakeMQTTClusterHandler) GetSessionStateAndClose(ctx context.Context, cl
 	return nil, nil
 }
 
-func (f *fakeMQTTClusterHandler) HandleSessionLeaseLost(context.Context, []string) {}
+func (f *fakeMQTTClusterHandler) HandleSessionLeaseLost(_ context.Context, clientIDs []string) {
+	f.leaseLost = append(f.leaseLost, clientIDs...)
+}
 
 func (f *fakeMQTTClusterHandler) GetRetainedMessage(ctx context.Context, topic string) (*message.Envelope, error) {
 	return nil, nil
@@ -60,6 +64,15 @@ func (f *fakeAMQPForwardHandler) DeliverToClusterMessage(ctx context.Context, cl
 func (f *fakeAMQPForwardHandler) ForwardPublish(ctx context.Context, msg *message.Envelope) error {
 	f.forwardMsgs = append(f.forwardMsgs, msg.Clone())
 	return f.forwardErr
+}
+
+type fakeCoAPHandler struct {
+	fakeAMQPForwardHandler
+	leaseLost []string
+}
+
+func (f *fakeCoAPHandler) HandleSessionLeaseLost(_ context.Context, clientIDs []string) {
+	f.leaseLost = append(f.leaseLost, clientIDs...)
 }
 
 func TestMessageDispatcherDeliverToClientRoutesByProtocol(t *testing.T) {
@@ -130,5 +143,71 @@ func TestMessageDispatcherForwardPublishPreservesProperties(t *testing.T) {
 	}
 	if len(amqp091.forwardMsgs) != 1 || amqp091.forwardMsgs[0].BrokerMeta.Source.ClientID != pubProp {
 		t.Fatalf("expected amqp091 forward to preserve client_id property, got %+v", amqp091.forwardMsgs)
+	}
+}
+
+// Messages for CoAP observers go to the CoAP handler, never to an MQTT
+// session of the same name, and every forwarded publish reaches it.
+func TestMessageDispatcherRoutesCoAPObservers(t *testing.T) {
+	mqtt := &fakeMQTTClusterHandler{}
+	coap := &fakeCoAPHandler{}
+	d := NewMessageDispatcher(mqtt, &fakeAMQPForwardHandler{}, &fakeAMQPForwardHandler{})
+
+	// Without a CoAP handler the message is dropped, not handed to MQTT.
+	if err := d.DeliverToClient(context.Background(), "coap:observe/127.0.0.1:5683/01/1", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("coap delivery failed: %v", err)
+	}
+	if len(mqtt.deliverCalls) != 0 {
+		t.Fatalf("coap message routed to mqtt: %v", mqtt.deliverCalls)
+	}
+
+	d.SetCoAP(coap)
+	if err := d.DeliverToClient(context.Background(), "coap:observe/127.0.0.1:5683/01/1", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("coap delivery failed: %v", err)
+	}
+	if len(coap.deliverCalls) != 1 || len(mqtt.deliverCalls) != 0 {
+		t.Fatalf("expected coap route, got coap=%v mqtt=%v", coap.deliverCalls, mqtt.deliverCalls)
+	}
+
+	if err := d.ForwardPublish(context.Background(), message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("forward failed: %v", err)
+	}
+	if len(coap.forwardMsgs) != 1 {
+		t.Fatalf("expected coap forward, got %d", len(coap.forwardMsgs))
+	}
+}
+
+// Only CoAP observations take the CoAP route. An MQTT client may use any
+// other ID that starts with "coap:".
+func TestMessageDispatcherKeepsCoAPNamedMQTTClients(t *testing.T) {
+	mqtt := &fakeMQTTClusterHandler{}
+	coap := &fakeCoAPHandler{}
+	d := NewMessageDispatcher(mqtt, &fakeAMQPForwardHandler{}, &fakeAMQPForwardHandler{})
+	d.SetCoAP(coap)
+
+	if err := d.DeliverToClient(context.Background(), "coap:sensor-01", message.New(testTopicForward, []byte("x"))); err != nil {
+		t.Fatalf("delivery failed: %v", err)
+	}
+	if len(mqtt.deliverCalls) != 1 || len(coap.deliverCalls) != 0 {
+		t.Fatalf("expected mqtt route, got coap=%v mqtt=%v", coap.deliverCalls, mqtt.deliverCalls)
+	}
+}
+
+// A lost lease ends the CoAP observations among the lost sessions and fences
+// the MQTT sessions; each handler sees only its own.
+func TestMessageDispatcherSplitsLostSessionsByProtocol(t *testing.T) {
+	mqtt := &fakeMQTTClusterHandler{}
+	coap := &fakeCoAPHandler{}
+	d := NewMessageDispatcher(mqtt, &fakeAMQPForwardHandler{}, &fakeAMQPForwardHandler{})
+	d.SetCoAP(coap)
+
+	observer := "coap:observe/127.0.0.1:5683/01/1"
+	d.HandleSessionLeaseLost(context.Background(), []string{"mqtt-1", observer, "coap:sensor-01"})
+
+	if !slices.Equal(coap.leaseLost, []string{observer}) {
+		t.Fatalf("coap lost %v, want [%s]", coap.leaseLost, observer)
+	}
+	if !slices.Equal(mqtt.leaseLost, []string{"mqtt-1", "coap:sensor-01"}) {
+		t.Fatalf("mqtt lost %v", mqtt.leaseLost)
 	}
 }

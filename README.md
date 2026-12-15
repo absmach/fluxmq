@@ -52,7 +52,7 @@ FluxMQ is optimized for event-driven systems that need ordered delivery, durable
   - **AMQP 0.9.1** - Dedicated broker with queue integration
   - **HTTP-MQTT Bridge** - RESTful API for publishing messages
   - **WebSocket Transport** - MQTT over WebSocket for browser clients
-  - **CoAP Bridge** - UDP and DTLS (mDTLS) support for constrained IoT devices
+  - **CoAP Bridge** - UDP and DTLS (mDTLS) support for constrained IoT devices, with Observe (RFC 7641) subscriptions
   - MQTT transports share a broker; AMQP brokers are independent; queues are the shared durability layer
 
 - **Performance Optimized**

@@ -78,6 +78,11 @@ type SubscriptionRouter interface {
 	// This is visible to all nodes in the cluster for routing.
 	AddSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error
 
+	// AddEphemeralSubscription records the only subscription of a client
+	// that lives no longer than this node, such as a CoAP observation. It is
+	// tied to the node's session lease, so it goes away when the node does.
+	AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error
+
 	// RemoveSubscription removes a subscription for a client.
 	RemoveSubscription(ctx context.Context, clientID, filter string) error
 
