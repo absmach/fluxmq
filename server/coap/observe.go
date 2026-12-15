@@ -232,9 +232,7 @@ func (o *Observations) add(conn mux.Conn, token coapmsg.Token, filter string) (o
 // subscribe adds obs to the router and, on a cluster, claims its ID for this
 // node and announces its subscription. An observation the cluster does not
 // know about would get only this node's messages, so a cluster failure fails
-// the registration. On failure it undoes only the steps it completed, so it
-// never removes what it did not add. A subscription whose deadline expired may
-// have been stored before the reply was lost, so it is removed as well.
+// the registration. Only clean up cluster state after acquiring the session.
 func (o *Observations) subscribe(obs *observation) error {
 	if err := o.router.Subscribe(obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
 		return err
@@ -249,18 +247,8 @@ func (o *Observations) subscribe(obs *observation) error {
 		return err
 	}
 	if err := o.cluster.AddEphemeralSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
-		// The subscription attempt may have exhausted its deadline.
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), clusterOpTimeout)
-		defer cleanupCancel()
-		if ctx.Err() != nil {
-			if rmErr := o.cluster.RemoveSubscription(cleanupCtx, obs.id, obs.filter); rmErr != nil {
-				o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", rmErr.Error()))
-			}
-		}
-		if relErr := o.cluster.ReleaseSession(cleanupCtx, obs.id); relErr != nil {
-			o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", relErr.Error()))
-		}
-		o.routerUnsubscribe(obs)
+		// The write may have committed even if the RPC failed before our deadline.
+		o.unsubscribe(context.Background(), obs)
 		return err
 	}
 	return nil
@@ -351,12 +339,16 @@ func (o *Observations) unsubscribe(ctx context.Context, obs *observation) {
 	if o.cluster == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, clusterOpTimeout)
-	defer cancel()
-	if err := o.cluster.RemoveSubscription(ctx, obs.id, obs.filter); err != nil {
+	// A slow removal must not consume the session release timeout.
+	removeCtx, cancelRemove := context.WithTimeout(ctx, clusterOpTimeout)
+	err := o.cluster.RemoveSubscription(removeCtx, obs.id, obs.filter)
+	cancelRemove()
+	if err != nil {
 		o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
-	if err := o.cluster.ReleaseSession(ctx, obs.id); err != nil {
+	releaseCtx, cancelRelease := context.WithTimeout(ctx, clusterOpTimeout)
+	defer cancelRelease()
+	if err := o.cluster.ReleaseSession(releaseCtx, obs.id); err != nil {
 		o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
 }
