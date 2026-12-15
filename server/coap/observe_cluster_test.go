@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/absmach/fluxmq/broker/router"
 	"github.com/absmach/fluxmq/storage"
@@ -70,7 +71,10 @@ func (c *fakeCluster) AcquireSession(_ context.Context, clientID, nodeID string)
 	return nil
 }
 
-func (c *fakeCluster) ReleaseSession(_ context.Context, clientID string) error {
+func (c *fakeCluster) ReleaseSession(ctx context.Context, clientID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.owners[clientID] == c.node {
@@ -175,7 +179,7 @@ func TestObservationFailsWhenClusterRefuses(t *testing.T) {
 			assert.Empty(t, owners)
 			assert.Empty(t, subs)
 			assert.Len(t, released, tc.wantReleased, "only a claim this registration made is released")
-			assert.Empty(t, cl.removedSubs(), "a subscription this registration did not add is never removed")
+			assert.Equal(t, released, cl.removedSubs(), "only clean up subscriptions for sessions we acquired")
 		})
 	}
 }
@@ -257,4 +261,61 @@ func TestObservationEndsWhenLeaseIsLost(t *testing.T) {
 	_, subs, released := cl.state()
 	assert.Empty(t, subs)
 	assert.Equal(t, ids, released)
+}
+
+type slowSubscriptionCluster struct {
+	*fakeCluster
+	earlyDeadline bool
+	slowRemoval   bool
+}
+
+// AddEphemeralSubscription stores the subscription and then loses the reply,
+// as etcd does when the Put commits just before the client deadline.
+func (c slowSubscriptionCluster) AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error {
+	if err := c.fakeCluster.AddEphemeralSubscription(ctx, clientID, filter, qos, opts); err != nil {
+		return err
+	}
+	if !c.earlyDeadline {
+		<-ctx.Done()
+	}
+	return context.DeadlineExceeded
+}
+
+func (c slowSubscriptionCluster) RemoveSubscription(ctx context.Context, id, filter string) error {
+	if err := c.fakeCluster.RemoveSubscription(ctx, id, filter); err != nil {
+		return err
+	}
+	if c.slowRemoval {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func TestObservationReleasesSessionAfterSubscriptionTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		earlyDeadline, slowRemoval bool
+	}{
+		{name: "caller_deadline"},
+		{name: "rpc_deadline", earlyDeadline: true},
+		{name: "removal_deadline", slowRemoval: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cl := newFakeCluster()
+				obs, r := newClusterObservations(t, cl)
+				obs.cluster = slowSubscriptionCluster{fakeCluster: cl, earlyDeadline: tc.earlyDeadline, slowRemoval: tc.slowRemoval}
+
+				_, _, err := obs.register(newStubConn(), message.Token{1}, observeTopic)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				owners, subs, released := cl.state()
+				assert.Empty(t, owners)
+				assert.Empty(t, subs, "a subscription stored before the deadline is removed")
+				assert.Len(t, released, 1)
+				assert.Len(t, cl.removedSubs(), 1)
+				assert.Zero(t, routerObservers(t, r))
+			})
+		})
+	}
 }
