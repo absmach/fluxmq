@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/absmach/fluxmq/broker/router"
 	"github.com/absmach/fluxmq/storage"
@@ -70,7 +71,10 @@ func (c *fakeCluster) AcquireSession(_ context.Context, clientID, nodeID string)
 	return nil
 }
 
-func (c *fakeCluster) ReleaseSession(_ context.Context, clientID string) error {
+func (c *fakeCluster) ReleaseSession(ctx context.Context, clientID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.owners[clientID] == c.node {
@@ -257,4 +261,29 @@ func TestObservationEndsWhenLeaseIsLost(t *testing.T) {
 	_, subs, released := cl.state()
 	assert.Empty(t, subs)
 	assert.Equal(t, ids, released)
+}
+
+type slowSubscriptionCluster struct {
+	*fakeCluster
+}
+
+func (c slowSubscriptionCluster) AddEphemeralSubscription(ctx context.Context, _ string, _ string, _ byte, _ storage.SubscribeOptions) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestObservationReleasesSessionAfterSubscriptionTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cl := newFakeCluster()
+		obs, r := newClusterObservations(t, cl)
+		obs.cluster = slowSubscriptionCluster{cl}
+
+		_, _, err := obs.register(newStubConn(), message.Token{1}, observeTopic)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		owners, _, released := cl.state()
+		assert.Empty(t, owners)
+		assert.Len(t, released, 1)
+		assert.Empty(t, cl.removedSubs())
+		assert.Zero(t, routerObservers(t, r))
+	})
 }

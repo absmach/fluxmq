@@ -248,7 +248,10 @@ func (o *Observations) subscribe(obs *observation) error {
 		return err
 	}
 	if err := o.cluster.AddEphemeralSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
-		if relErr := o.cluster.ReleaseSession(ctx, obs.id); relErr != nil {
+		// The subscription attempt may have exhausted its deadline.
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), clusterOpTimeout)
+		defer cleanupCancel()
+		if relErr := o.cluster.ReleaseSession(cleanupCtx, obs.id); relErr != nil {
 			o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", relErr.Error()))
 		}
 		o.routerUnsubscribe(obs)
