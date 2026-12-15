@@ -233,7 +233,8 @@ func (o *Observations) add(conn mux.Conn, token coapmsg.Token, filter string) (o
 // node and announces its subscription. An observation the cluster does not
 // know about would get only this node's messages, so a cluster failure fails
 // the registration. On failure it undoes only the steps it completed, so it
-// never removes what it did not add.
+// never removes what it did not add. A subscription whose deadline expired may
+// have been stored before the reply was lost, so it is removed as well.
 func (o *Observations) subscribe(obs *observation) error {
 	if err := o.router.Subscribe(obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
 		return err
@@ -251,6 +252,11 @@ func (o *Observations) subscribe(obs *observation) error {
 		// The subscription attempt may have exhausted its deadline.
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), clusterOpTimeout)
 		defer cleanupCancel()
+		if ctx.Err() != nil {
+			if rmErr := o.cluster.RemoveSubscription(cleanupCtx, obs.id, obs.filter); rmErr != nil {
+				o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", rmErr.Error()))
+			}
+		}
 		if relErr := o.cluster.ReleaseSession(cleanupCtx, obs.id); relErr != nil {
 			o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", relErr.Error()))
 		}

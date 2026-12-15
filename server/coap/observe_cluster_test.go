@@ -267,7 +267,12 @@ type slowSubscriptionCluster struct {
 	*fakeCluster
 }
 
-func (c slowSubscriptionCluster) AddEphemeralSubscription(ctx context.Context, _ string, _ string, _ byte, _ storage.SubscribeOptions) error {
+// AddEphemeralSubscription stores the subscription and then loses the reply,
+// as etcd does when the Put commits just before the client deadline.
+func (c slowSubscriptionCluster) AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error {
+	if err := c.fakeCluster.AddEphemeralSubscription(ctx, clientID, filter, qos, opts); err != nil {
+		return err
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -280,10 +285,11 @@ func TestObservationReleasesSessionAfterSubscriptionTimeout(t *testing.T) {
 
 		_, _, err := obs.register(newStubConn(), message.Token{1}, observeTopic)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		owners, _, released := cl.state()
+		owners, subs, released := cl.state()
 		assert.Empty(t, owners)
+		assert.Empty(t, subs, "a subscription stored before the deadline is removed")
 		assert.Len(t, released, 1)
-		assert.Empty(t, cl.removedSubs())
+		assert.Len(t, cl.removedSubs(), 1)
 		assert.Zero(t, routerObservers(t, r))
 	})
 }
