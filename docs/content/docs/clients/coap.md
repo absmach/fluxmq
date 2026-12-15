@@ -69,6 +69,9 @@ Notes:
   cluster cannot record it, it answers as to a plain `GET`, without the
   Observe option, and sends no notifications.
 - Cancelling with Observe `1` needs the same credentials as registering.
+- On a cluster, an observation lives no longer than the node serving it. If
+  that node goes down or loses contact with the cluster, its observations
+  end without a notification; the client registers again when it notices.
 - A session that holds observations is kept open while the client is silent.
   The server pings it after two minutes of silence and closes it only when
   the ping goes unanswered. Sessions without observations close after 16

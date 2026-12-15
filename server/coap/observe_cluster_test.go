@@ -58,7 +58,7 @@ func (c *fakeCluster) ReleaseSession(_ context.Context, clientID string) error {
 	return nil
 }
 
-func (c *fakeCluster) AddSubscription(_ context.Context, clientID, filter string, _ byte, _ storage.SubscribeOptions) error {
+func (c *fakeCluster) AddEphemeralSubscription(_ context.Context, clientID, filter string, _ byte, _ storage.SubscribeOptions) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.addErr != nil {
@@ -177,4 +177,26 @@ func TestObservationOnClosedSessionIsUndone(t *testing.T) {
 	owners, subs, _ := cl.state()
 	assert.Empty(t, owners)
 	assert.Empty(t, subs)
+}
+
+// An observation whose claim this node lost no longer gets the cluster's
+// messages, so it ends and leaves nothing behind.
+func TestObservationEndsWhenLeaseIsLost(t *testing.T) {
+	cl := newFakeCluster()
+	obs, r := newClusterObservations(t, cl)
+	conn := newStubConn()
+
+	_, _, err := obs.register(conn, message.Token{1}, observeTopic)
+	require.NoError(t, err)
+	owners, _, _ := cl.state()
+	require.Len(t, owners, 1)
+	ids := slices.Collect(maps.Keys(owners))
+
+	obs.HandleSessionLeaseLost(context.Background(), append(ids, "coap:observe/unknown"))
+
+	assert.False(t, obs.observing(conn))
+	assert.Equal(t, 0, routerObservers(t, r))
+	_, subs, released := cl.state()
+	assert.Empty(t, subs)
+	assert.Equal(t, ids, released)
 }

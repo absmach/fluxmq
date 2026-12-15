@@ -31,10 +31,12 @@ type amqp091ForwardHandler interface {
 	ForwardPublish(ctx context.Context, msg *message.Envelope) error
 }
 
-// CoAPForwardHandler delivers cluster messages to this node's CoAP observers.
+// CoAPForwardHandler delivers cluster messages to this node's CoAP observers
+// and ends the observations whose ownership this node lost.
 type CoAPForwardHandler interface {
 	DeliverToClusterMessage(ctx context.Context, clientID string, msg *message.Envelope) error
 	ForwardPublish(ctx context.Context, msg *message.Envelope) error
+	HandleSessionLeaseLost(ctx context.Context, clientIDs []string)
 }
 
 // MessageDispatcher routes cluster-delivered messages to the appropriate protocol broker.
@@ -106,7 +108,24 @@ func (d *MessageDispatcher) GetSessionStateAndClose(ctx context.Context, clientI
 }
 
 func (d *MessageDispatcher) HandleSessionLeaseLost(ctx context.Context, clientIDs []string) {
-	d.mqtt.HandleSessionLeaseLost(ctx, clientIDs)
+	if d.coap == nil {
+		d.mqtt.HandleSessionLeaseLost(ctx, clientIDs)
+		return
+	}
+	var observers, others []string
+	for _, id := range clientIDs {
+		if corebroker.IsCoAPObserver(id) {
+			observers = append(observers, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	if len(observers) > 0 {
+		d.coap.HandleSessionLeaseLost(ctx, observers)
+	}
+	if len(others) > 0 {
+		d.mqtt.HandleSessionLeaseLost(ctx, others)
+	}
 }
 
 func (d *MessageDispatcher) GetRetainedMessage(ctx context.Context, topic string) (*message.Envelope, error) {

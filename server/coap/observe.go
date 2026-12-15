@@ -60,12 +60,13 @@ type SubscriptionRouter interface {
 // SubscriptionCluster announces subscriptions to the other nodes, so a
 // message published there is routed to this node's observers. The cluster
 // routes a publish to the node that owns the subscriber, so each observation
-// also claims its ID for this node.
+// also claims its ID for this node. Both live no longer than this node's
+// lease, so a node that dies leaves none of its observations behind.
 type SubscriptionCluster interface {
 	NodeID() string
 	AcquireSession(ctx context.Context, clientID, nodeID string) error
 	ReleaseSession(ctx context.Context, clientID string) error
-	AddSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error
+	AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error
 	RemoveSubscription(ctx context.Context, clientID, filter string) error
 }
 
@@ -154,7 +155,7 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 		return 0, nil, err
 	}
 	if old != nil {
-		o.unsubscribe(old)
+		o.unsubscribe(context.Background(), old)
 	}
 	if hook {
 		// A connection that goes away, whether the client closed it, the
@@ -174,7 +175,7 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 		o.removeConn(conn)
 	}
 	if !o.registered(obs) {
-		o.unsubscribe(obs)
+		o.unsubscribe(context.Background(), obs)
 		return 0, nil, errObservationEnded
 	}
 
@@ -239,7 +240,7 @@ func (o *Observations) subscribe(obs *observation) error {
 	if err := o.cluster.AcquireSession(ctx, obs.id, o.cluster.NodeID()); err != nil {
 		return err
 	}
-	return o.cluster.AddSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{})
+	return o.cluster.AddEphemeralSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{})
 }
 
 // registered reports whether obs is still registered.
@@ -255,7 +256,7 @@ func (o *Observations) end(obs *observation) {
 	o.mu.Lock()
 	o.removeLocked(obs)
 	o.mu.Unlock()
-	o.unsubscribe(obs)
+	o.unsubscribe(context.Background(), obs)
 }
 
 // deregister ends the observation conn holds under token, if any.
@@ -267,7 +268,7 @@ func (o *Observations) deregister(conn mux.Conn, token coapmsg.Token) {
 	}
 	o.mu.Unlock()
 	if obs != nil {
-		o.unsubscribe(obs)
+		o.unsubscribe(context.Background(), obs)
 	}
 }
 
@@ -278,12 +279,12 @@ func (o *Observations) observing(conn mux.Conn) bool {
 	return len(o.byConn[conn]) > 0
 }
 
-func (o *Observations) remove(obs *observation) {
+func (o *Observations) remove(ctx context.Context, obs *observation) {
 	o.mu.Lock()
 	removed := o.removeLocked(obs)
 	o.mu.Unlock()
 	if removed {
-		o.unsubscribe(obs)
+		o.unsubscribe(ctx, obs)
 	}
 }
 
@@ -300,7 +301,7 @@ func (o *Observations) removeConn(conn mux.Conn) {
 	delete(o.hooked, conn)
 	o.mu.Unlock()
 	for _, obs := range removed {
-		o.unsubscribe(obs)
+		o.unsubscribe(context.Background(), obs)
 	}
 }
 
@@ -323,14 +324,14 @@ func (o *Observations) removeLocked(obs *observation) bool {
 	return true
 }
 
-func (o *Observations) unsubscribe(obs *observation) {
+func (o *Observations) unsubscribe(ctx context.Context, obs *observation) {
 	if err := o.router.Unsubscribe(obs.id, obs.filter); err != nil {
 		o.logger.Debug("coap_observe_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
 	if o.cluster == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clusterOpTimeout)
+	ctx, cancel := context.WithTimeout(ctx, clusterOpTimeout)
 	defer cancel()
 	if err := o.cluster.RemoveSubscription(ctx, obs.id, obs.filter); err != nil {
 		o.logger.Error("coap_observe_cluster_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
@@ -352,7 +353,21 @@ func (o *Observations) Close() {
 	}
 	o.mu.Unlock()
 	for _, obs := range all {
-		o.unsubscribe(obs)
+		o.unsubscribe(context.Background(), obs)
+	}
+}
+
+// HandleSessionLeaseLost ends the observations among clientIDs. This node
+// lost its claim to them, so the cluster no longer routes their messages
+// here; the client registers again when it notices the silence.
+func (o *Observations) HandleSessionLeaseLost(ctx context.Context, clientIDs []string) {
+	for _, id := range clientIDs {
+		o.mu.Lock()
+		obs := o.byID[id]
+		o.mu.Unlock()
+		if obs != nil {
+			o.remove(ctx, obs)
+		}
 	}
 }
 
@@ -457,7 +472,7 @@ func (o *Observations) send(obs *observation) {
 						slog.String("filter", obs.filter),
 						slog.String("error", err.Error()))
 				}
-				o.remove(obs)
+				o.remove(context.Background(), obs)
 				return
 			}
 		}

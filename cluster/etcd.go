@@ -1632,10 +1632,30 @@ func (c *EtcdCluster) AddSubscription(ctx context.Context, clientID, filter stri
 	}
 }
 
+// AddEphemeralSubscription writes clientID's only subscription under this
+// node's session lease, replacing any it had. etcd drops it with the lease
+// when the node dies, and the node writes it again when it renews a lost
+// lease, as it does its queue consumers.
+func (c *EtcdCluster) AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error {
+	data, err := json.Marshal([]storage.Subscription{{
+		ClientID: clientID,
+		Filter:   filter,
+		QoS:      qos,
+		Options:  opts,
+	}})
+	if err != nil {
+		return fmt.Errorf("failed to marshal subscriptions: %w", err)
+	}
+	return c.putWithSessionLease(ctx, subscriptionsPrefix+clientID, string(data))
+}
+
 // RemoveSubscription removes a subscription from the cluster store.
 // Uses read-modify-write with CAS. Deletes the key if no subscriptions remain.
 func (c *EtcdCluster) RemoveSubscription(ctx context.Context, clientID, filter string) error {
 	key := subscriptionsPrefix + clientID
+	// An ephemeral subscription is a client's only one, so removing it
+	// empties the key; untrack it first so lease recovery does not restore it.
+	c.untrackLeasedKey(key)
 
 	for {
 		resp, err := c.client.Get(ctx, key)
@@ -1694,6 +1714,7 @@ func (c *EtcdCluster) RemoveSubscription(ctx context.Context, clientID, filter s
 // RemoveAllSubscriptions removes all subscriptions for a client in a single DELETE.
 func (c *EtcdCluster) RemoveAllSubscriptions(ctx context.Context, clientID string) error {
 	key := subscriptionsPrefix + clientID
+	c.untrackLeasedKey(key)
 	_, err := c.client.Delete(ctx, key)
 	return err
 }

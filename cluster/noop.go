@@ -67,6 +67,10 @@ func (n *NoopCluster) RemoveSubscription(ctx context.Context, clientID, filter s
 	return nil
 }
 
+func (n *NoopCluster) AddEphemeralSubscription(ctx context.Context, clientID, filter string, qos byte, opts storage.SubscribeOptions) error {
+	return nil
+}
+
 func (n *NoopCluster) RemoveAllSubscriptions(ctx context.Context, clientID string) error {
 	return nil
 }

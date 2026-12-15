@@ -78,6 +78,10 @@ func (m *mockCluster) GetSubscriptionsForClient(ctx context.Context, clientID st
 	return nil, nil
 }
 
+func (m *mockCluster) AddEphemeralSubscription(context.Context, string, string, byte, storage.SubscribeOptions) error {
+	return nil
+}
+
 func (m *mockCluster) GetSubscribersForTopic(ctx context.Context, topic string) ([]*storage.Subscription, error) {
 	return nil, nil
 }
