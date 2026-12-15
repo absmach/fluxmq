@@ -131,15 +131,20 @@ func IsObserver(clientID string) bool {
 	return corebroker.IsCoAPObserver(clientID)
 }
 
-// observationID names an observation in the router. The address and token
-// make it readable; the sequence number keeps it unique when one address
-// reaches several listeners.
+// observationID names an observation in the router and the cluster. The
+// address and token make it readable; the node ID keeps it unique across the
+// cluster, since one endpoint may reach several nodes, and the sequence
+// number keeps it unique on this node, since it may reach several listeners.
 func (o *Observations) observationID(conn mux.Conn, token coapmsg.Token) string {
 	remote := ""
 	if addr := conn.RemoteAddr(); addr != nil {
 		remote = addr.String()
 	}
-	return corebroker.CoAPObserverPrefix + remote + "/" + hex.EncodeToString(token) + "/" + strconv.FormatUint(o.nextID.Add(1), 10)
+	node := ""
+	if o.cluster != nil {
+		node = o.cluster.NodeID()
+	}
+	return corebroker.CoAPObserverPrefix + node + "/" + remote + "/" + hex.EncodeToString(token) + "/" + strconv.FormatUint(o.nextID.Add(1), 10)
 }
 
 // register starts an observation of filter by the endpoint behind conn under
@@ -165,7 +170,7 @@ func (o *Observations) register(conn mux.Conn, token coapmsg.Token, filter strin
 	}
 
 	if err := o.subscribe(obs); err != nil {
-		o.end(obs)
+		o.drop(obs)
 		return 0, nil, err
 	}
 	// go-coap drops a close hook added after the connection closed, and a
@@ -227,7 +232,8 @@ func (o *Observations) add(conn mux.Conn, token coapmsg.Token, filter string) (o
 // subscribe adds obs to the router and, on a cluster, claims its ID for this
 // node and announces its subscription. An observation the cluster does not
 // know about would get only this node's messages, so a cluster failure fails
-// the registration.
+// the registration. On failure it undoes only the steps it completed, so it
+// never removes what it did not add.
 func (o *Observations) subscribe(obs *observation) error {
 	if err := o.router.Subscribe(obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
 		return err
@@ -238,9 +244,17 @@ func (o *Observations) subscribe(obs *observation) error {
 	ctx, cancel := context.WithTimeout(context.Background(), clusterOpTimeout)
 	defer cancel()
 	if err := o.cluster.AcquireSession(ctx, obs.id, o.cluster.NodeID()); err != nil {
+		o.routerUnsubscribe(obs)
 		return err
 	}
-	return o.cluster.AddEphemeralSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{})
+	if err := o.cluster.AddEphemeralSubscription(ctx, obs.id, obs.filter, 0, storage.SubscribeOptions{}); err != nil {
+		if relErr := o.cluster.ReleaseSession(ctx, obs.id); relErr != nil {
+			o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", relErr.Error()))
+		}
+		o.routerUnsubscribe(obs)
+		return err
+	}
+	return nil
 }
 
 // registered reports whether obs is still registered.
@@ -250,13 +264,12 @@ func (o *Observations) registered(obs *observation) bool {
 	return o.byID[obs.id] == obs
 }
 
-// end removes obs and undoes its subscription, whether or not it was still
-// registered. Undoing a subscription that was never made is harmless.
-func (o *Observations) end(obs *observation) {
+// drop removes obs from the indexes and stops its sender, leaving its
+// subscriptions alone.
+func (o *Observations) drop(obs *observation) {
 	o.mu.Lock()
 	o.removeLocked(obs)
 	o.mu.Unlock()
-	o.unsubscribe(context.Background(), obs)
 }
 
 // deregister ends the observation conn holds under token, if any.
@@ -325,9 +338,7 @@ func (o *Observations) removeLocked(obs *observation) bool {
 }
 
 func (o *Observations) unsubscribe(ctx context.Context, obs *observation) {
-	if err := o.router.Unsubscribe(obs.id, obs.filter); err != nil {
-		o.logger.Debug("coap_observe_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
-	}
+	o.routerUnsubscribe(obs)
 	if o.cluster == nil {
 		return
 	}
@@ -338,6 +349,12 @@ func (o *Observations) unsubscribe(ctx context.Context, obs *observation) {
 	}
 	if err := o.cluster.ReleaseSession(ctx, obs.id); err != nil {
 		o.logger.Error("coap_observe_cluster_release_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
+	}
+}
+
+func (o *Observations) routerUnsubscribe(obs *observation) {
+	if err := o.router.Unsubscribe(obs.id, obs.filter); err != nil {
+		o.logger.Debug("coap_observe_unsubscribe_failed", slog.String("filter", obs.filter), slog.String("error", err.Error()))
 	}
 }
 

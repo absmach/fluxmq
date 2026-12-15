@@ -24,27 +24,47 @@ const testNodeID = "node-1"
 
 var errClusterDown = errors.New("cluster down")
 
-// fakeCluster records the cluster calls observations make.
-type fakeCluster struct {
+var errOwned = errors.New("session owned by another node")
+
+// fakeStore is the cluster state the nodes of a fake cluster share.
+type fakeStore struct {
 	mu         sync.Mutex
 	acquireErr error
 	addErr     error
 	owners     map[string]string
 	subs       map[string]string
 	released   []string
+	removed    []string
+}
+
+// fakeCluster is one node's view of a fakeStore.
+type fakeCluster struct {
+	*fakeStore
+	node string
 }
 
 func newFakeCluster() *fakeCluster {
-	return &fakeCluster{owners: map[string]string{}, subs: map[string]string{}}
+	return &fakeCluster{
+		fakeStore: &fakeStore{owners: map[string]string{}, subs: map[string]string{}},
+		node:      testNodeID,
+	}
 }
 
-func (c *fakeCluster) NodeID() string { return testNodeID }
+// onNode returns another node of the same cluster.
+func (c *fakeCluster) onNode(node string) *fakeCluster {
+	return &fakeCluster{fakeStore: c.fakeStore, node: node}
+}
+
+func (c *fakeCluster) NodeID() string { return c.node }
 
 func (c *fakeCluster) AcquireSession(_ context.Context, clientID, nodeID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.acquireErr != nil {
 		return c.acquireErr
+	}
+	if owner, ok := c.owners[clientID]; ok && owner != nodeID {
+		return errOwned
 	}
 	c.owners[clientID] = nodeID
 	return nil
@@ -53,7 +73,9 @@ func (c *fakeCluster) AcquireSession(_ context.Context, clientID, nodeID string)
 func (c *fakeCluster) ReleaseSession(_ context.Context, clientID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.owners, clientID)
+	if c.owners[clientID] == c.node {
+		delete(c.owners, clientID)
+	}
 	c.released = append(c.released, clientID)
 	return nil
 }
@@ -72,6 +94,7 @@ func (c *fakeCluster) RemoveSubscription(_ context.Context, clientID, _ string) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.subs, clientID)
+	c.removed = append(c.removed, clientID)
 	return nil
 }
 
@@ -79,6 +102,12 @@ func (c *fakeCluster) state() (owners, subs map[string]string, released []string
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return maps.Clone(c.owners), maps.Clone(c.subs), slices.Clone(c.released)
+}
+
+func (c *fakeCluster) removedSubs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.removed)
 }
 
 func newClusterObservations(t *testing.T, cl *fakeCluster) (*Observations, *router.TrieRouter) {
@@ -124,12 +153,13 @@ func TestObservationOwnsItsIDInCluster(t *testing.T) {
 // messages, so the registration fails and leaves nothing behind.
 func TestObservationFailsWhenClusterRefuses(t *testing.T) {
 	cases := []struct {
-		name       string
-		acquireErr error
-		addErr     error
+		name         string
+		acquireErr   error
+		addErr       error
+		wantReleased int
 	}{
-		{name: "acquire_session", acquireErr: errClusterDown},
-		{name: "add_subscription", addErr: errClusterDown},
+		{name: "acquire_session", acquireErr: errClusterDown, wantReleased: 0},
+		{name: "add_subscription", addErr: errClusterDown, wantReleased: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,8 +174,36 @@ func TestObservationFailsWhenClusterRefuses(t *testing.T) {
 			owners, subs, released := cl.state()
 			assert.Empty(t, owners)
 			assert.Empty(t, subs)
-			assert.Len(t, released, 1)
+			assert.Len(t, released, tc.wantReleased, "only a claim this registration made is released")
+			assert.Empty(t, cl.removedSubs(), "a subscription this registration did not add is never removed")
 		})
+	}
+}
+
+// One endpoint can observe the same resource through two nodes, for example
+// after a load balancer moves it. Each node's observation has its own ID, so
+// neither claims, nor ends, the other's.
+func TestObservationsOnTwoNodesStayApart(t *testing.T) {
+	nodeA := newFakeCluster()
+	nodeB := nodeA.onNode("node-2")
+	obsA, _ := newClusterObservations(t, nodeA)
+	obsB, _ := newClusterObservations(t, nodeB)
+	conn := newStubConn()
+
+	_, _, err := obsA.register(conn, message.Token{1}, observeTopic)
+	require.NoError(t, err)
+	_, _, err = obsB.register(conn, message.Token{1}, observeTopic)
+	require.NoError(t, err)
+
+	owners, subs, _ := nodeA.state()
+	require.Len(t, owners, 2)
+	require.Len(t, subs, 2)
+
+	obsB.deregister(conn, message.Token{1})
+	owners, subs, _ = nodeA.state()
+	assert.Len(t, subs, 1)
+	for id := range subs {
+		assert.Equal(t, testNodeID, owners[id], "node-1's observation must survive node-2's cancel")
 	}
 }
 
