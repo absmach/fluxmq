@@ -1,5 +1,5 @@
 # Native local build; the release image uses deployments/docker/Dockerfile.
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
