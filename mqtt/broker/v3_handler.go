@@ -80,9 +80,7 @@ func (h *v3Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 			return ErrClientIDRequired
 		}
 	}
-	if corebroker.IsCoAPObserver(clientID) {
-		// The broker names CoAP observations with this prefix and routes
-		// their messages to CoAP, so an MQTT client using it would get none.
+	if isReservedClientID(clientID) {
 		h.broker.telemetry.stats.IncrementProtocolErrors()
 		sendV3ConnAck(conn, false, v3.ConnAckIdentifierRejected) //nolint:errcheck // best-effort rejection reply before closing
 		conn.Close()
