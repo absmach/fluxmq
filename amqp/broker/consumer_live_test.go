@@ -16,6 +16,8 @@ const (
 	liveQueue        = "jobs"
 	liveQueueAddress = "$queue/" + liveQueue
 	liveGroup        = "workers"
+
+	consumerGroupArgument = "x-consumer-group"
 )
 
 // liveConsume starts a consumer in group, or in the default group if empty.
@@ -23,7 +25,7 @@ func liveConsume(t *testing.T, ch *amqp091.Channel, queue, group string, autoAck
 	t.Helper()
 	var args amqp091.Table
 	if group != "" {
-		args = amqp091.Table{"x-consumer-group": group}
+		args = amqp091.Table{consumerGroupArgument: group}
 	}
 	deliveries, err := ch.Consume(queue, "", autoAck, false, false, false, args)
 	require.NoError(t, err)

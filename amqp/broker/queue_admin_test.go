@@ -73,7 +73,7 @@ func TestQueuePurge(t *testing.T) {
 	ch := b.liveQueueWith(t)
 	// The group stays behind its consumer and has yet to receive everything.
 	idle := b.channel(t, "idle")
-	_, err := idle.Consume(liveQueue, "idle", false, false, false, false, amqp091.Table{"x-consumer-group": liveGroup})
+	_, err := idle.Consume(liveQueue, "idle", false, false, false, false, amqp091.Table{consumerGroupArgument: liveGroup})
 	require.NoError(t, err)
 	require.NoError(t, idle.Cancel("idle", false))
 	for _, body := range []string{"a", "b", "c"} {
