@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/absmach/fluxmq/mqtt/packets"
-	v3 "github.com/absmach/fluxmq/mqtt/packets/v3"
-	v5 "github.com/absmach/fluxmq/mqtt/packets/v5"
 )
 
 const controlBurst = 32
@@ -90,10 +88,9 @@ type connection struct {
 	// sock is where packet bytes are written. It is conn itself, or a wrapper
 	// that stamps a write deadline on each socket write when a write timeout is
 	// configured. Built once so the write path never allocates.
-	sock    io.Writer
-	reader  io.Reader
-	writer  *bufio.Writer // buffered writer for sendLoop; nil in sync mode
-	version int           // 0 = unknown, 3/4 = v3.1/v3.1.1, 5 = v5
+	sock   io.Writer
+	stream *PacketStream
+	writer *bufio.Writer // buffered writer for sendLoop; nil in sync mode
 
 	mu sync.RWMutex
 
@@ -164,14 +161,13 @@ func NewConnection(conn net.Conn, queueSize int, disconnectOnFull bool, opts ...
 func NewConnectionWithVersion(conn net.Conn, queueSize int, disconnectOnFull bool, version int, opts ...ConnOption) Connection {
 	c := &connection{
 		conn:             conn,
-		reader:           conn,
-		version:          version,
 		disconnectOnFull: disconnectOnFull,
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
 
+	c.stream = NewPacketStream(conn, version, c.maxPacketSize)
 	c.sock = conn
 	if c.writeTimeout > 0 {
 		c.sock = deadlineWriter{c: c}
@@ -196,37 +192,7 @@ func NewConnectionWithVersion(conn net.Conn, queueSize int, disconnectOnFull boo
 
 // ReadPacket reads the next MQTT packet from the connection.
 func (c *connection) ReadPacket() (packets.ControlPacket, error) {
-	if c.version == 0 {
-		// Detect protocol version from the first packet (CONNECT)
-		ver, restored, err := packets.DetectProtocolVersion(c.reader)
-		if err != nil {
-			return nil, err
-		}
-		c.version = ver
-		c.reader = restored
-	}
-
-	// Dispatch based on version
-	var pkt packets.ControlPacket
-	var err error
-
-	switch c.version {
-	case 5:
-		pkt, _, _, err = v5.ReadPacketLimit(c.reader, c.maxPacketSize)
-	case 3, 4:
-		// v4 is MQTT 3.1.1, v3 is MQTT 3.1
-		pkt, err = v3.ReadPacketLimit(c.reader, c.maxPacketSize)
-	default:
-		err = ErrUnsupportedProtocolVersion
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	c.reader = c.conn
-
-	return pkt, nil
+	return c.stream.ReadPacket()
 }
 
 func (c *connection) WritePacket(pkt packets.ControlPacket) error {
@@ -569,8 +535,9 @@ func (c *connection) markClosed() {
 	}
 }
 
+// Read returns raw bytes, starting with any the packet stream has buffered.
 func (c *connection) Read(b []byte) (n int, err error) {
-	return c.conn.Read(b)
+	return c.stream.buffer.Read(b)
 }
 
 func (c *connection) Write(b []byte) (n int, err error) {
