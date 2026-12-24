@@ -67,13 +67,6 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 
 	b.routeSubscription(s.ID, filter, qos, opts)
 
-	b.telemetry.stats.IncrementSubscriptions()
-
-	// Record metrics
-	if b.telemetry.metrics != nil {
-		b.telemetry.metrics.RecordSubscriptionAdded()
-	}
-
 	sub := &storage.Subscription{
 		ClientID: s.ID,
 		Filter:   filter,
@@ -92,7 +85,7 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 		}
 	}
 
-	s.AddSubscription(filter, opts)
+	b.addToSession(s, filter, opts)
 
 	// Webhook: subscription created
 	if b.telemetry.webhooks != nil {
@@ -112,6 +105,29 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 	}
 
 	return nil
+}
+
+// addToSession records a subscription on its session. Only one the session did
+// not have yet counts as added: a client may subscribe to a filter repeatedly.
+func (b *Broker) addToSession(s *session.Session, filter string, opts storage.SubscribeOptions) {
+	if !s.AddSubscription(filter, opts) {
+		return
+	}
+	b.telemetry.stats.IncrementSubscriptions()
+	if b.telemetry.metrics != nil {
+		b.telemetry.metrics.RecordSubscriptionAdded()
+	}
+}
+
+// removeFromSession undoes addToSession.
+func (b *Broker) removeFromSession(s *session.Session, filter string) {
+	if !s.RemoveSubscription(filter) {
+		return
+	}
+	b.telemetry.stats.DecrementSubscriptions()
+	if b.telemetry.metrics != nil {
+		b.telemetry.metrics.RecordSubscriptionRemoved()
+	}
 }
 
 // routeSubscription makes local publishes reach a subscription. A member of a
@@ -166,13 +182,6 @@ func (b *Broker) unsubscribeInternal(s *session.Session, filter string) error {
 
 	b.unrouteSubscription(s.ID, filter)
 
-	b.telemetry.stats.DecrementSubscriptions()
-
-	// Record metrics
-	if b.telemetry.metrics != nil {
-		b.telemetry.metrics.RecordSubscriptionRemoved()
-	}
-
 	if err := b.stores.subscriptions.Remove(s.ID, filter); err != nil {
 		return fmt.Errorf("failed to remove subscription: %w", err)
 	}
@@ -185,7 +194,7 @@ func (b *Broker) unsubscribeInternal(s *session.Session, filter string) error {
 		}
 	}
 
-	s.RemoveSubscription(filter)
+	b.removeFromSession(s, filter)
 
 	// Webhook: subscription removed
 	if b.telemetry.webhooks != nil {

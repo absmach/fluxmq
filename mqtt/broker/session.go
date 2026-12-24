@@ -814,6 +814,7 @@ func (b *Broker) dropSessionLocked(ctx context.Context, s *session.Session, rele
 
 	for filter := range s.GetSubscriptions() {
 		b.unrouteSubscription(s.ID, filter)
+		b.removeFromSession(s, filter) //nolint:contextcheck // recording the metric takes no context
 	}
 
 	if b.cluster != nil {
@@ -1112,7 +1113,7 @@ func (b *Broker) restoreSessionFromStorage(s *session.Session, clientID string, 
 
 	for _, sub := range subs {
 		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
-		s.AddSubscription(sub.Filter, sub.Options)
+		b.addToSession(s, sub.Filter, sub.Options)
 
 		// Add to local subscription storage
 		if err := b.stores.subscriptions.Add(sub); err != nil {
@@ -1217,7 +1218,7 @@ func (b *Broker) restoreSubscriptionsFromTakeover(s *session.Session, state *clu
 		sub := cluster.SubscriptionFromProto(s.ID, transferred)
 
 		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
-		s.AddSubscription(sub.Filter, sub.Options)
+		b.addToSession(s, sub.Filter, sub.Options)
 
 		// Add to local subscription storage
 		if err := b.stores.subscriptions.Add(sub); err != nil {

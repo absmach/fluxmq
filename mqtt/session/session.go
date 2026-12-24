@@ -1070,11 +1070,14 @@ func (s *Session) SetOnDisconnectWithCause(fn func(*Session, DisconnectCause, ui
 	s.onDisconnect = fn
 }
 
-// AddSubscription adds a subscription to the cache.
-func (s *Session) AddSubscription(filter string, opts storage.SubscribeOptions) {
+// AddSubscription adds a subscription to the cache, or replaces its options. It
+// reports whether the session did not have the filter yet.
+func (s *Session) AddSubscription(filter string, opts storage.SubscribeOptions) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, exists := s.subscriptions[filter]
 	s.subscriptions[filter] = opts
+	return !exists
 }
 
 // AddSubscriptionAlias records the original filter a client used for a
@@ -1100,16 +1103,19 @@ func (s *Session) ResolveSubscriptionAlias(filter string) string {
 	return filter
 }
 
-// RemoveSubscription removes a subscription from the cache.
-func (s *Session) RemoveSubscription(filter string) {
+// RemoveSubscription removes a subscription from the cache. It reports whether
+// the session had the filter.
+func (s *Session) RemoveSubscription(filter string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, exists := s.subscriptions[filter]
 	delete(s.subscriptions, filter)
 	for original, normalized := range s.subscriptionAliases {
 		if normalized == filter || original == filter {
 			delete(s.subscriptionAliases, original)
 		}
 	}
+	return exists
 }
 
 // GetSubscriptions returns all subscriptions.
