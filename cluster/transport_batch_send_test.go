@@ -29,7 +29,12 @@ type mockBrokerClient struct {
 	routePublishBatchFn   func(context.Context, *connect.Request[clusterv1.PublishBatchRequest]) (*connect.Response[clusterv1.PublishBatchResponse], error)
 	routeQueueBatchFn     func(context.Context, *connect.Request[clusterv1.RouteQueueBatchRequest]) (*connect.Response[clusterv1.RouteQueueBatchResponse], error)
 	routePublishFn        func(context.Context, *connect.Request[clusterv1.PublishRequest]) (*connect.Response[clusterv1.PublishResponse], error)
+	fetchRetainedFn       func(context.Context, *connect.Request[clusterv1.FetchRetainedRequest]) (*connect.Response[clusterv1.FetchRetainedResponse], error)
 	routeQueueMessageFn   func(context.Context, *connect.Request[clusterv1.RouteQueueMessageRequest]) (*connect.Response[clusterv1.RouteQueueMessageResponse], error)
+}
+
+func (m *mockBrokerClient) FetchRetained(ctx context.Context, req *connect.Request[clusterv1.FetchRetainedRequest]) (*connect.Response[clusterv1.FetchRetainedResponse], error) {
+	return m.fetchRetainedFn(ctx, req)
 }
 
 func (m *mockBrokerClient) RouteQueueMessage(ctx context.Context, req *connect.Request[clusterv1.RouteQueueMessageRequest]) (*connect.Response[clusterv1.RouteQueueMessageResponse], error) {

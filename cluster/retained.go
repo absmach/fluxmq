@@ -12,20 +12,24 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/absmach/fluxmq/internal/keylock"
 	"github.com/absmach/fluxmq/message"
 	"github.com/absmach/fluxmq/storage"
 	"github.com/absmach/fluxmq/topics"
+	"go.etcd.io/etcd/api/v3/mvccpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"golang.org/x/sync/errgroup"
 )
 
 const (
-	retainedDataPrefix   = "/mqtt/retained-data/"  // For small messages (<1KB) with full payload
-	retainedIndexPrefix  = "/mqtt/retained-index/" // For large messages (≥1KB) metadata only
-	defaultSizeThreshold = 1024                    // 1KB threshold for replication vs fetch-on-demand
+	retainedEntryPrefix  = "/mqtt/retained-"              // Covers both kinds of entry below
+	retainedDataPrefix   = retainedEntryPrefix + "data/"  // For small messages (<1KB) with full payload
+	retainedIndexPrefix  = retainedEntryPrefix + "index/" // For large messages (≥1KB) metadata only
+	defaultSizeThreshold = 1024                           // 1KB threshold for replication vs fetch-on-demand
 
 	// retainedMatchConcurrency bounds parallel payload fetches during Match so a
 	// wildcard subscribe over many large (remote) retained messages resolves in
@@ -41,6 +45,9 @@ type RetainedMetadata struct {
 	Size       int       `json:"size"`
 	Replicated bool      `json:"replicated"` // true = small message replicated, false = large message fetch-on-demand
 	Timestamp  time.Time `json:"timestamp"`
+
+	// revision is the etcd revision that wrote this entry.
+	revision int64
 }
 
 // RetainedDataEntry contains both metadata and payload for small replicated messages.
@@ -67,12 +74,17 @@ type RetainedStore struct {
 	transport     *Transport
 	sizeThreshold int
 
-	// Metadata cache (synced from etcd). dataRev/indexRev are the etcd
-	// revisions the cache was loaded at; the watches resume from them so no
-	// event is missed between load and watch registration.
+	// topicLocks serializes the changes to one topic's local payload and
+	// metadata: local writes, watch events and copies of remote payloads.
+	topicLocks keylock.Sharded
+
+	// Metadata cache (synced from etcd). loadedRev is the etcd revision the
+	// cache was loaded at; the watch resumes from it so no event is missed
+	// between load and watch registration. fetched records, for a payload copied
+	// from its owner into the local store, which metadata that copy belongs to.
 	metadataCache   map[string]*RetainedMetadata // key: topic
-	dataRev         int64
-	indexRev        int64
+	fetched         map[string]*RetainedMetadata // key: topic
+	loadedRev       int64
 	metadataCacheMu sync.RWMutex
 
 	logger *slog.Logger
@@ -100,6 +112,7 @@ func NewRetainedStore(
 		transport:     transport,
 		sizeThreshold: sizeThreshold,
 		metadataCache: make(map[string]*RetainedMetadata),
+		fetched:       make(map[string]*RetainedMetadata),
 		logger:        logger,
 		stopCh:        make(chan struct{}),
 	}
@@ -117,54 +130,65 @@ func NewRetainedStore(
 	return h
 }
 
-// loadMetadataCache rebuilds the metadata cache from both etcd prefixes and
-// records the revisions the watches must resume from.
+// loadMetadataCache brings the metadata cache up to date with etcd and records
+// the revision the watch must resume from.
 func (h *RetainedStore) loadMetadataCache() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	dataResp, err := h.etcdClient.Get(ctx, retainedDataPrefix, clientv3.WithPrefix())
+	resp, err := h.etcdClient.Get(ctx, retainedEntryPrefix, clientv3.WithPrefix())
 	if err != nil {
-		return fmt.Errorf("failed to load retained data entries: %w", err)
-	}
-	indexResp, err := h.etcdClient.Get(ctx, retainedIndexPrefix, clientv3.WithPrefix())
-	if err != nil {
-		return fmt.Errorf("failed to load retained index entries: %w", err)
+		return fmt.Errorf("failed to load retained entries: %w", err)
 	}
 
-	fresh := make(map[string]*RetainedMetadata, len(dataResp.Kvs)+len(indexResp.Kvs))
-	for _, kv := range dataResp.Kvs {
-		topic := string(kv.Key)[len(retainedDataPrefix):]
-		var entry RetainedDataEntry
-		if err := json.Unmarshal(kv.Value, &entry); err != nil {
-			h.logger.Warn("failed to unmarshal retained data entry during load",
-				slog.String("topic", topic),
-				slog.String("error", err.Error()))
-			continue
-		}
-		fresh[topic] = &entry.Metadata
-		h.storeReplicatedEntry(ctx, topic, &entry)
+	present := make(map[string]struct{}, len(resp.Kvs))
+	for _, kv := range resp.Kvs {
+		topic, replicated := retainedKeyTopic(kv.Key)
+		present[topic] = struct{}{}
+		h.applyPut(ctx, topic, replicated, kv)
 	}
-	for _, kv := range indexResp.Kvs {
-		topic := string(kv.Key)[len(retainedIndexPrefix):]
-		var metadata RetainedMetadata
-		if err := json.Unmarshal(kv.Value, &metadata); err != nil {
-			h.logger.Warn("failed to unmarshal retained metadata during load",
-				slog.String("topic", topic),
-				slog.String("error", err.Error()))
-			continue
+
+	// Whatever the snapshot no longer has was deleted while nobody watched.
+	h.metadataCacheMu.RLock()
+	var gone []string
+	for topic, meta := range h.metadataCache {
+		if _, ok := present[topic]; !ok && meta.revision <= resp.Header.Revision {
+			gone = append(gone, topic)
 		}
-		fresh[topic] = &metadata
+	}
+	h.metadataCacheMu.RUnlock()
+	for _, topic := range gone {
+		h.dropDeleted(ctx, topic, resp.Header.Revision)
 	}
 
 	h.metadataCacheMu.Lock()
-	h.metadataCache = fresh
-	h.dataRev = dataResp.Header.Revision
-	h.indexRev = indexResp.Header.Revision
+	h.loadedRev = resp.Header.Revision
+	count := len(h.metadataCache)
 	h.metadataCacheMu.Unlock()
 
-	h.logger.Info("loaded retained metadata into cache", slog.Int("count", len(fresh)))
+	h.logger.Info("loaded retained metadata into cache", slog.Int("count", count))
 	return nil
+}
+
+func retainedKeyTopic(key []byte) (topic string, replicated bool) {
+	if topic, ok := strings.CutPrefix(string(key), retainedDataPrefix); ok {
+		return topic, true
+	}
+	return strings.TrimPrefix(string(key), retainedIndexPrefix), false
+}
+
+// setMetadata records what the topic now holds. The caller holds its topic lock.
+func (h *RetainedStore) setMetadata(topic string, metadata *RetainedMetadata) {
+	h.metadataCacheMu.Lock()
+	defer h.metadataCacheMu.Unlock()
+	h.metadataCache[topic] = metadata
+	delete(h.fetched, topic)
+}
+
+func (h *RetainedStore) metadata(topic string) *RetainedMetadata {
+	h.metadataCacheMu.RLock()
+	defer h.metadataCacheMu.RUnlock()
+	return h.metadataCache[topic]
 }
 
 // Set stores a retained message using the hybrid strategy.
@@ -174,11 +198,6 @@ func (h *RetainedStore) Set(ctx context.Context, topic string, msg *message.Enve
 	// Empty payload = delete
 	if len(payload) == 0 {
 		return h.Delete(ctx, topic)
-	}
-
-	// Always write to local BadgerDB first
-	if err := h.localStore.Set(ctx, topic, msg); err != nil {
-		return fmt.Errorf("failed to write to local store: %w", err)
 	}
 
 	// Create metadata
@@ -191,75 +210,78 @@ func (h *RetainedStore) Set(ctx context.Context, topic string, msg *message.Enve
 		Timestamp:  time.Now(),
 	}
 
-	// Publish to etcd based on size
-	var etcdErr error
-	if metadata.Replicated {
-		etcdErr = h.publishReplicatedMessage(ctx, topic, msg, metadata)
-	} else {
-		etcdErr = h.publishMetadata(ctx, topic, metadata)
+	value, err := encodeRetainedEntry(msg, metadata)
+	if err != nil {
+		return err
 	}
-	if etcdErr != nil {
-		return etcdErr
+	key, otherKey := retainedIndexPrefix+topic, retainedDataPrefix+topic
+	if metadata.Replicated {
+		key, otherKey = otherKey, key
+	} else if err := h.localStore.Set(ctx, topic, msg); err != nil {
+		// Other nodes fetch the payload from here as soon as they see the
+		// metadata, so it has to be in place first.
+		return fmt.Errorf("failed to write to local store: %w", err)
 	}
 
-	// Update local metadata cache only after successful etcd write
-	h.metadataCacheMu.Lock()
-	h.metadataCache[topic] = metadata
-	h.metadataCacheMu.Unlock()
+	// The topic may hold an entry of the other kind, which would otherwise
+	// outlive this one and be mistaken for the current message after a reload.
+	resp, err := h.etcdClient.Txn(ctx).Then(clientv3.OpPut(key, value), clientv3.OpDelete(otherKey)).Commit()
+	if err != nil {
+		return fmt.Errorf("failed to publish to etcd: %w", err)
+	}
+	metadata.revision = resp.Header.Revision
+
+	lock := h.topicLocks.Key(topic)
+	lock.Lock()
+	defer lock.Unlock()
+	if !h.supersedes(topic, metadata.revision) {
+		return nil
+	}
+	// A watch event for an earlier change may have replaced the payload since
+	// it was written above, so write it again now that the order is known.
+	if err := h.localStore.Set(ctx, topic, msg); err != nil {
+		return fmt.Errorf("failed to write to local store: %w", err)
+	}
+	h.setMetadata(topic, metadata)
 
 	return nil
 }
 
 // Get retrieves a retained message, fetching from remote nodes if necessary.
 func (h *RetainedStore) Get(ctx context.Context, topic string) (*message.Envelope, error) {
-	// Try local store first (fast path)
-	msg, err := h.localStore.Get(ctx, topic)
-	if err == nil && msg != nil {
-		return msg, nil
-	}
-
-	// Check metadata cache for remote location
 	h.metadataCacheMu.RLock()
 	metadata, exists := h.metadataCache[topic]
+	copied := exists && h.fetched[topic] == metadata
 	h.metadataCacheMu.RUnlock()
-
 	if !exists {
-		// Not in cache, doesn't exist
 		return nil, storage.ErrNotFound
 	}
 
-	if metadata.NodeID == h.nodeID {
-		// We own it but it's not in local store - deleted or error
-		return nil, storage.ErrNotFound
+	// The local store is authoritative for this node's own messages and for
+	// replicated ones. For any other it may hold an earlier message.
+	if metadata.Replicated || metadata.NodeID == h.nodeID || copied {
+		return h.localStore.Get(ctx, topic)
 	}
-
-	// Remote message - fetch if large (small should already be replicated)
-	if !metadata.Replicated {
-		return h.fetchRemoteRetained(ctx, topic, metadata.NodeID)
-	}
-
-	// Small message should have been replicated, if not found it's deleted
-	return nil, storage.ErrNotFound
+	return h.fetchRemoteRetained(ctx, topic, metadata)
 }
 
 // Delete removes a retained message.
 func (h *RetainedStore) Delete(ctx context.Context, topic string) error {
-	// Delete from local store
-	if err := h.localStore.Delete(ctx, topic); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("failed to delete from local store: %w", err)
-	}
-
-	// Delete from etcd (both data and index prefixes)
-	if err := h.deleteFromEtcd(ctx, topic); err != nil {
+	resp, err := h.etcdClient.Txn(ctx).Then(
+		clientv3.OpDelete(retainedDataPrefix+topic),
+		clientv3.OpDelete(retainedIndexPrefix+topic),
+	).Commit()
+	if err != nil {
 		return fmt.Errorf("failed to delete from etcd: %w", err)
 	}
+	return h.applyDelete(ctx, topic, resp.Header.Revision)
+}
 
-	// Remove from local metadata cache
+func (h *RetainedStore) removeMetadata(topic string) {
 	h.metadataCacheMu.Lock()
+	defer h.metadataCacheMu.Unlock()
 	delete(h.metadataCache, topic)
-	h.metadataCacheMu.Unlock()
-
-	return nil
+	delete(h.fetched, topic)
 }
 
 // Match returns all retained messages matching the given topic filter.
@@ -361,6 +383,7 @@ func (h *RetainedStore) pruneMissingMetadata(refs ...retainedRef) {
 	for _, ref := range refs {
 		if h.metadataCache[ref.topic] == ref.meta {
 			delete(h.metadataCache, ref.topic)
+			delete(h.fetched, ref.topic)
 			pruned++
 		}
 	}
@@ -379,71 +402,27 @@ func (h *RetainedStore) Close() error {
 	return nil
 }
 
-// publishReplicatedMessage publishes a small message with full payload to etcd.
-func (h *RetainedStore) publishReplicatedMessage(ctx context.Context, topic string, msg *message.Envelope, metadata *RetainedMetadata) error {
-	entry := &RetainedDataEntry{
-		Metadata:   *metadata,
-		Payload:    base64.StdEncoding.EncodeToString(msg.PayloadBytes()),
-		Properties: message.ProjectProperties(msg, message.TrustedServiceProjection),
+// encodeRetainedEntry returns the etcd value for a message: metadata and
+// payload when it is replicated, metadata alone otherwise.
+func encodeRetainedEntry(msg *message.Envelope, metadata *RetainedMetadata) (string, error) {
+	var entry any = metadata
+	if metadata.Replicated {
+		entry = &RetainedDataEntry{
+			Metadata:   *metadata,
+			Payload:    base64.StdEncoding.EncodeToString(msg.PayloadBytes()),
+			Properties: message.ProjectProperties(msg, message.TrustedServiceProjection),
+		}
 	}
-
 	data, err := json.Marshal(entry)
 	if err != nil {
-		return fmt.Errorf("failed to marshal retained data: %w", err)
+		return "", fmt.Errorf("failed to marshal retained entry: %w", err)
 	}
-
-	key := retainedDataPrefix + topic
-	_, err = h.etcdClient.Put(ctx, key, string(data))
-	if err != nil {
-		return fmt.Errorf("failed to publish to etcd: %w", err)
-	}
-
-	h.logger.Debug("published replicated retained message",
-		slog.String("topic", topic),
-		slog.Int("size", metadata.Size))
-
-	return nil
-}
-
-// publishMetadata publishes only metadata for large messages to etcd.
-func (h *RetainedStore) publishMetadata(ctx context.Context, topic string, metadata *RetainedMetadata) error {
-	data, err := json.Marshal(metadata)
-	if err != nil {
-		return fmt.Errorf("failed to marshal metadata: %w", err)
-	}
-
-	key := retainedIndexPrefix + topic
-	_, err = h.etcdClient.Put(ctx, key, string(data))
-	if err != nil {
-		return fmt.Errorf("failed to publish metadata to etcd: %w", err)
-	}
-
-	h.logger.Debug("published retained metadata",
-		slog.String("topic", topic),
-		slog.Int("size", metadata.Size))
-
-	return nil
-}
-
-// deleteFromEtcd removes retained message entries from both prefixes in etcd.
-func (h *RetainedStore) deleteFromEtcd(ctx context.Context, topic string) error {
-	// Try both prefixes (we don't know which one it's in)
-	dataKey := retainedDataPrefix + topic
-	indexKey := retainedIndexPrefix + topic
-
-	_, err1 := h.etcdClient.Delete(ctx, dataKey)
-	_, err2 := h.etcdClient.Delete(ctx, indexKey)
-
-	// Return error only if both failed
-	if err1 != nil && err2 != nil {
-		return fmt.Errorf("failed to delete from etcd: data=%w, index=%w", err1, err2)
-	}
-
-	return nil
+	return string(data), nil
 }
 
 // fetchRemoteRetained fetches a large retained message from a remote node via gRPC.
-func (h *RetainedStore) fetchRemoteRetained(ctx context.Context, topic, nodeID string) (*message.Envelope, error) {
+func (h *RetainedStore) fetchRemoteRetained(ctx context.Context, topic string, metadata *RetainedMetadata) (*message.Envelope, error) {
+	nodeID := metadata.NodeID
 	if h.transport == nil {
 		return nil, fmt.Errorf("no transport configured, cannot fetch from node %s", nodeID)
 	}
@@ -469,20 +448,38 @@ func (h *RetainedStore) fetchRemoteRetained(ctx context.Context, topic, nodeID s
 		return nil, err
 	}
 
-	// Cache it locally for future reads
+	h.keepFetched(ctx, topic, metadata, msg)
+	return msg, nil
+}
+
+// keepFetched stores a payload fetched from its owner for later reads, unless
+// the topic has changed since the fetch began.
+func (h *RetainedStore) keepFetched(ctx context.Context, topic string, metadata *RetainedMetadata, msg *message.Envelope) {
+	lock := h.topicLocks.Key(topic)
+	lock.Lock()
+	defer lock.Unlock()
+
+	if h.metadata(topic) != metadata {
+		return
+	}
 	if err := h.localStore.Set(ctx, topic, msg); err != nil {
 		h.logger.Warn("failed to cache fetched retained message locally",
 			slog.String("topic", topic),
 			slog.String("error", err.Error()))
+		return
 	}
 
-	return msg, nil
+	h.metadataCacheMu.Lock()
+	defer h.metadataCacheMu.Unlock()
+	if h.metadataCache[topic] == metadata {
+		h.fetched[topic] = metadata
+	}
 }
 
 // watchRetainedData watches etcd for retained message updates and updates
-// local cache/store. Watches resume from the cache-load revisions; any
-// channel close or watch error triggers a cache reload and a re-watch so no
-// event is lost across the interruption.
+// local cache/store. The watch resumes from the cache-load revision; a channel
+// close or watch error triggers a cache reload and a re-watch so no event is
+// lost across the interruption.
 func (h *RetainedStore) watchRetainedData() {
 	defer h.wg.Done()
 
@@ -491,17 +488,13 @@ func (h *RetainedStore) watchRetainedData() {
 
 	for {
 		h.metadataCacheMu.RLock()
-		dataRev, indexRev := h.dataRev, h.indexRev
+		loadedRev := h.loadedRev
 		h.metadataCacheMu.RUnlock()
 
-		// Per-iteration context: when one stream breaks, the surviving
-		// watch must be cancelled too, or abandoned watches accumulate on
-		// the etcd server across restarts.
+		// Per-iteration context: an abandoned watch must not accumulate on the
+		// etcd server across restarts.
 		iterCtx, iterCancel := context.WithCancel(ctx)
-		dataChan := h.etcdClient.Watch(iterCtx, retainedDataPrefix, prefixWatchOpts(dataRev)...)
-		indexChan := h.etcdClient.Watch(iterCtx, retainedIndexPrefix, prefixWatchOpts(indexRev)...)
-
-		alive := h.consumeWatchEvents(dataChan, indexChan)
+		alive := h.consumeWatchEvents(h.etcdClient.Watch(iterCtx, retainedEntryPrefix, prefixWatchOpts(loadedRev)...))
 		iterCancel()
 		if !alive {
 			return
@@ -519,85 +512,105 @@ func (h *RetainedStore) watchRetainedData() {
 	}
 }
 
-// consumeWatchEvents processes both watch streams until one breaks. Returns
-// false when the store is shutting down, true when the watches must be
-// re-established.
-func (h *RetainedStore) consumeWatchEvents(dataChan, indexChan clientv3.WatchChan) bool {
+// consumeWatchEvents processes the watch stream until it breaks. Returns false
+// when the store is shutting down, true when the watch must be re-established.
+func (h *RetainedStore) consumeWatchEvents(events clientv3.WatchChan) bool {
 	for {
 		select {
 		case <-h.stopCh:
 			return false
-
-		case resp, ok := <-dataChan:
-			if !ok || resp.Err() != nil {
-				h.logWatchBreak("retained-data", ok, resp)
+		case resp, ok := <-events:
+			if !ok {
+				h.logger.Warn("retained watch channel closed, reloading cache and re-watching")
 				return true
 			}
-			h.handleDataWatchEvents(resp.Events)
-
-		case resp, ok := <-indexChan:
-			if !ok || resp.Err() != nil {
-				h.logWatchBreak("retained-index", ok, resp)
+			if err := resp.Err(); err != nil {
+				h.logger.Error("retained watch error, reloading cache and re-watching",
+					slog.String("error", err.Error()))
 				return true
 			}
-			h.handleIndexWatchEvents(resp.Events)
+			h.handleWatchEvents(resp.Events)
 		}
 	}
 }
 
-func (h *RetainedStore) logWatchBreak(name string, ok bool, resp clientv3.WatchResponse) {
-	if !ok {
-		h.logger.Warn("watch channel closed, reloading cache and re-watching",
-			slog.String("watch", name))
+func (h *RetainedStore) handleWatchEvents(events []*clientv3.Event) {
+	ctx := context.Background()
+	for _, ev := range events {
+		topic, replicated := retainedKeyTopic(ev.Kv.Key)
+		if ev.Type == clientv3.EventTypeDelete {
+			h.dropDeleted(ctx, topic, ev.Kv.ModRevision)
+			continue
+		}
+		h.applyPut(ctx, topic, replicated, ev.Kv)
+	}
+}
+
+// supersedes reports whether an etcd change at revision is newer than what the
+// topic holds. An older one is an echo of a change this node has moved past,
+// such as its own previous write, and must not undo the newer.
+func (h *RetainedStore) supersedes(topic string, revision int64) bool {
+	current := h.metadata(topic)
+	return current == nil || revision > current.revision
+}
+
+// applyPut takes over a retained entry read from etcd.
+func (h *RetainedStore) applyPut(ctx context.Context, topic string, replicated bool, kv *mvccpb.KeyValue) {
+	var entry RetainedDataEntry
+	var err error
+	if replicated {
+		err = json.Unmarshal(kv.Value, &entry)
+	} else {
+		err = json.Unmarshal(kv.Value, &entry.Metadata)
+	}
+	if err != nil {
+		h.logger.Warn("failed to unmarshal retained entry",
+			slog.String("topic", topic),
+			slog.String("error", err.Error()))
 		return
 	}
-	h.logger.Error("watch error, reloading cache and re-watching",
-		slog.String("watch", name),
-		slog.String("error", resp.Err().Error()))
+	entry.Metadata.revision = kv.ModRevision
+
+	lock := h.topicLocks.Key(topic)
+	lock.Lock()
+	defer lock.Unlock()
+	if !h.supersedes(topic, kv.ModRevision) {
+		return
+	}
+	// The payload goes first: once the metadata says the message is replicated,
+	// readers expect to find it locally.
+	h.storeReplicatedEntry(ctx, topic, &entry)
+	h.setMetadata(topic, &entry.Metadata)
 }
 
-// handleDataWatchEvents processes watch events for replicated small messages.
-func (h *RetainedStore) handleDataWatchEvents(events []*clientv3.Event) {
-	for _, ev := range events {
-		topic := string(ev.Kv.Key)[len(retainedDataPrefix):]
+// applyDelete drops a topic deleted from etcd at revision, unless this node
+// already holds something newer.
+func (h *RetainedStore) applyDelete(ctx context.Context, topic string, revision int64) error {
+	lock := h.topicLocks.Key(topic)
+	lock.Lock()
+	defer lock.Unlock()
+	if !h.supersedes(topic, revision) {
+		return nil
+	}
+	h.removeMetadata(topic)
+	if err := h.localStore.Delete(ctx, topic); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("failed to delete from local store: %w", err)
+	}
+	return nil
+}
 
-		if ev.Type == clientv3.EventTypeDelete {
-			// Delete from local store and cache
-			ctx := context.Background()
-			_ = h.localStore.Delete(ctx, topic)
-
-			h.metadataCacheMu.Lock()
-			delete(h.metadataCache, topic)
-			h.metadataCacheMu.Unlock()
-			continue
-		}
-
-		// Parse replicated data entry
-		var entry RetainedDataEntry
-		if err := json.Unmarshal(ev.Kv.Value, &entry); err != nil {
-			h.logger.Warn("failed to unmarshal retained data entry",
-				slog.String("topic", topic),
-				slog.String("error", err.Error()))
-			continue
-		}
-
-		// Update metadata cache
-		h.metadataCacheMu.Lock()
-		h.metadataCache[topic] = &entry.Metadata
-		h.metadataCacheMu.Unlock()
-
-		// Own writes are already in the local store.
-		if entry.Metadata.NodeID != h.nodeID {
-			h.storeReplicatedEntry(context.Background(), topic, &entry)
-		}
+// dropDeleted is applyDelete for changes read from etcd, which have no caller
+// to report a failure to.
+func (h *RetainedStore) dropDeleted(ctx context.Context, topic string, revision int64) {
+	if err := h.applyDelete(ctx, topic, revision); err != nil {
+		h.logger.Warn("failed to apply retained message deletion",
+			slog.String("topic", topic),
+			slog.String("error", err.Error()))
 	}
 }
 
 // storeReplicatedEntry persists the payload of a small replicated message
-// into the local store. Callers decide whether own-node entries apply: the
-// watch path skips them (Set already wrote the payload locally), while the
-// startup load includes them so a node restarting with a fresh local store
-// recovers its own replicated messages from etcd.
+// into the local store.
 func (h *RetainedStore) storeReplicatedEntry(ctx context.Context, topic string, entry *RetainedDataEntry) {
 	if !entry.Metadata.Replicated {
 		return
@@ -625,33 +638,5 @@ func (h *RetainedStore) storeReplicatedEntry(ctx context.Context, topic string, 
 		h.logger.Warn("failed to store replicated message locally",
 			slog.String("topic", topic),
 			slog.String("error", err.Error()))
-	}
-}
-
-// handleIndexWatchEvents processes watch events for large message metadata.
-func (h *RetainedStore) handleIndexWatchEvents(events []*clientv3.Event) {
-	for _, ev := range events {
-		topic := string(ev.Kv.Key)[len(retainedIndexPrefix):]
-
-		if ev.Type == clientv3.EventTypeDelete {
-			h.metadataCacheMu.Lock()
-			delete(h.metadataCache, topic)
-			h.metadataCacheMu.Unlock()
-			continue
-		}
-
-		// Parse metadata
-		var metadata RetainedMetadata
-		if err := json.Unmarshal(ev.Kv.Value, &metadata); err != nil {
-			h.logger.Warn("failed to unmarshal retained metadata",
-				slog.String("topic", topic),
-				slog.String("error", err.Error()))
-			continue
-		}
-
-		// Update metadata cache
-		h.metadataCacheMu.Lock()
-		h.metadataCache[topic] = &metadata
-		h.metadataCacheMu.Unlock()
 	}
 }
