@@ -97,9 +97,13 @@ func TestExchangeBindRequiresPublishPermission(t *testing.T) {
 	requireAccessRefused(t, live.channel(t, "user").ExchangeBind(foreignQueue, "key", ownExchange, false, nil))
 }
 
+func streamArgs(maxAge string) amqp091.Table {
+	return amqp091.Table{"x-queue-type": string(qtypes.QueueTypeStream), "x-max-age": maxAge}
+}
+
 func TestRedeclareNeedsPublishPermissionToChangeQueue(t *testing.T) {
 	const dayRetention = 24 * time.Hour
-	stream := amqp091.Table{"x-queue-type": string(qtypes.QueueTypeStream), "x-max-age": "1D"}
+	stream := streamArgs("1D")
 	cases := []struct {
 		name    string
 		acl     publishACL
@@ -108,10 +112,10 @@ func TestRedeclareNeedsPublishPermissionToChangeQueue(t *testing.T) {
 		want    time.Duration
 	}{
 		{name: "same settings", args: stream, allowed: true, want: dayRetention},
-		{name: "changed without permission", args: amqp091.Table{"x-queue-type": string(qtypes.QueueTypeStream), "x-max-age": "1s"}, want: dayRetention},
+		{name: "changed without permission", args: streamArgs("1s"), want: dayRetention},
 		{
 			name: "changed with permission", acl: publishACL{foreignQueue: true},
-			args:    amqp091.Table{"x-queue-type": string(qtypes.QueueTypeStream), "x-max-age": "1s"},
+			args:    streamArgs("1s"),
 			allowed: true, want: time.Second,
 		},
 	}
