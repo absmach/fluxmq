@@ -96,12 +96,7 @@ func TestShedSlowSubscriberDoesNotWriteToIt(t *testing.T) {
 	}
 
 	assert.False(t, s.IsConnected())
-	// The disconnect moves the offline queue to storage on its own goroutine,
-	// so the messages are in one place or the other.
-	require.Eventually(t, func() bool {
-		stored, err := b.stores.messages.List(s.ID + queuePrefix)
-		return err == nil && s.OfflineQueue().Len()+len(stored) == 2
-	}, 2*time.Second, 5*time.Millisecond, "the shed subscriber's messages were not kept")
+	assert.Equal(t, 2, s.OfflineQueue().Len(), "the shed subscriber's messages were not kept")
 }
 
 // publishOrder records the payloads of the PUBLISH packets written to it.

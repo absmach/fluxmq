@@ -213,8 +213,10 @@ func (b *Broker) createSession(clientID string, version byte, opts session.Optio
 			// A live session is being reused, so this CONNECT continues it.
 			*claim = sessionClaim{epoch: existing.Epoch(), continuesSession: true}
 		}
-		if err := b.reclaimPersistedQueue(existing); err != nil {
-			b.logError("reclaim_offline_queue", err, slog.String("client_id", clientID))
+		// The session holds everything its last disconnect wrote. What this
+		// connection acknowledges must not come back after a restart.
+		if err := b.deleteStoredMessages(clientID); err != nil {
+			b.logError("delete_stored_messages", err, slog.String("client_id", clientID))
 		}
 
 		return existing, false, nil
@@ -779,14 +781,8 @@ func (b *Broker) deleteDurableSessionState(ctx context.Context, clientID string)
 			return fmt.Errorf("failed to remove subscriptions: %w", err)
 		}
 	}
-	if b.stores.messages != nil {
-		// Client IDs may contain a slash, so clientID+"/" alone would also
-		// cover the messages of a client named "<clientID>/1".
-		for _, prefix := range []string{inflightPrefix, queuePrefix} {
-			if err := b.stores.messages.DeleteByPrefix(clientID + prefix); err != nil {
-				return fmt.Errorf("failed to delete messages: %w", err)
-			}
-		}
+	if err := b.deleteStoredMessages(clientID); err != nil {
+		return err
 	}
 	if b.stores.wills != nil {
 		if err := b.stores.wills.Delete(ctx, clientID); err != nil {
@@ -794,6 +790,20 @@ func (b *Broker) deleteDurableSessionState(ctx context.Context, clientID string)
 		}
 	}
 
+	return nil
+}
+
+func (b *Broker) deleteStoredMessages(clientID string) error {
+	if b.stores.messages == nil {
+		return nil
+	}
+	// Client IDs may contain a slash, so clientID+"/" alone would also cover
+	// the messages of a client named "<clientID>/1".
+	for _, prefix := range []string{inflightPrefix, queuePrefix} {
+		if err := b.stores.messages.DeleteByPrefix(clientID + prefix); err != nil {
+			return fmt.Errorf("failed to delete messages: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -892,33 +902,43 @@ func (b *Broker) handleDisconnect(s *session.Session, cause session.DisconnectCa
 	}
 
 	b.persistSessionInfo(s)
-	sessionEnds := s.ExpiryInterval == 0
-	will := s.TakeWill()
-	switch {
-	case cause.DiscardsWill():
+	publishWill = b.takeDueWill(context.Background(), s)
+	if cause.DiscardsWill() {
 		// The Will died with the clean disconnect that asked for it to be
 		// dropped, and so must any delayed record of an earlier one.
+		publishWill = nil
 		if b.stores.wills != nil {
 			b.stores.wills.Delete(context.Background(), s.ID) //nolint:errcheck // best-effort Will cleanup on clean disconnect
 		}
-	case will == nil:
-	case will.Delay == 0 || sessionEnds:
-		// A zero-delay Will is due at the physical disconnect. A zero expiry
-		// also ends the session, so MQTT requires a delayed Will immediately.
-		publishWill = will
-	case b.stores.wills != nil:
-		// Only delayed Wills survive in storage. attachSession cancels this
-		// record atomically if the persistent session reconnects in time.
-		b.stores.wills.Set(context.Background(), s.ID, will) //nolint:errcheck // best-effort delayed-Will persistence
 	}
 	b.persistSessionMessages(s)
 
-	if sessionEnds {
+	if s.ExpiryInterval == 0 {
 		b.destroySessionLocked(context.Background(), s) //nolint:errcheck // best-effort session cleanup for clean-start sessions
 	}
 	// For persistent sessions, DON'T release ownership immediately
 	// Keep ownership so messages can still be routed to this node
 	// Ownership will expire naturally after TTL (30s)
+}
+
+// takeDueWill takes the Will of a session whose connection has ended and
+// returns it if it is to be published now. Any other is stored until its delay
+// has passed. Must be called with the session's key lock held.
+func (b *Broker) takeDueWill(ctx context.Context, s *session.Session) *storage.WillMessage {
+	will := s.TakeWill()
+	switch {
+	case will == nil:
+		return nil
+	case will.Delay == 0 || s.ExpiryInterval == 0:
+		// A zero-delay Will is due at the physical disconnect. A zero expiry
+		// also ends the session, so MQTT requires a delayed Will immediately.
+		return will
+	case b.stores.wills != nil:
+		// Only delayed Wills survive in storage. attachSession cancels this
+		// record atomically if the persistent session reconnects in time.
+		b.stores.wills.Set(ctx, s.ID, will) //nolint:errcheck // best-effort delayed-Will persistence
+	}
+	return nil
 }
 
 // emitClientDisconnected runs external notifications without holding the
@@ -940,38 +960,21 @@ func (b *Broker) emitClientDisconnected(ctx context.Context, clientID, reason st
 	}
 }
 
-// reclaimPersistedQueue returns to a reused session the offline messages its
-// last disconnect wrote to storage. Disconnecting empties the in-memory queue
-// into storage, and only a session restored from storage reads it back, so
-// without this a client that reconnects to the session still in memory never
-// receives what was queued at the moment it left — such as the messages
-// waiting for send quota. They go ahead of what queued since, as they are
-// older.
-func (b *Broker) reclaimPersistedQueue(s *session.Session) error {
-	if b.stores.messages == nil {
-		return nil
-	}
-	queue := s.OfflineQueue()
-	later := queue.Drain()
-	err := b.restoreQueueFromStorage(s.ID, queue)
-	for _, msg := range later {
-		_ = queue.Enqueue(msg) // the queue keeps its own reference
-		message.Release(msg)
-	}
-	return err
-}
-
-// persistSessionMessages writes a session's offline queue and inflight entries
-// back to storage and empties the queue. Restoring a session moves these
-// messages out of storage and into memory, so anything that gives up a session
-// object has to write them back or they are gone.
+// persistSessionMessages replaces what storage holds of a session's messages
+// with its current offline queue and inflight entries.
+//
+// A session in memory owns its messages, and storage only has a copy for the
+// next process to restore from. The session keeps its messages here, so it can
+// hand them to a reconnecting client or another node without reading storage.
 func (b *Broker) persistSessionMessages(s *session.Session) {
 	if b.stores.messages == nil {
 		return
 	}
+	if err := b.deleteStoredMessages(s.ID); err != nil {
+		b.logError("persist_session_messages", err, slog.String("client_id", s.ID))
+	}
 
-	msgs := s.OfflineQueue().Drain()
-	for i, msg := range msgs {
+	for i, msg := range s.OfflineQueue().Snapshot() {
 		key := offlineQueueKey(s.ID, i)
 		b.stores.messages.Store(key, msg) //nolint:errcheck // best-effort offline message persistence
 		message.Release(msg)
@@ -1377,18 +1380,4 @@ func (b *Broker) GetSessionStateAndClose(ctx context.Context, clientID string, i
 	}
 
 	return state, nil
-}
-
-// persistOfflineQueue saves a session's offline queue to storage.
-func (b *Broker) persistOfflineQueue(s *session.Session) {
-	if b.stores.messages == nil {
-		return
-	}
-
-	msgs := s.OfflineQueue().Drain()
-	for i, msg := range msgs {
-		key := offlineQueueKey(s.ID, i)
-		b.stores.messages.Store(key, msg) //nolint:errcheck // best-effort offline message persistence during close
-		message.Release(msg)
-	}
 }

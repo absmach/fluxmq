@@ -22,6 +22,9 @@ type Queue interface {
 	Peek() *message.Envelope
 	// Drain transfers ownership of every returned envelope to the caller.
 	Drain() []*message.Envelope
+	// Snapshot returns a clone of every queued envelope, in order, and leaves
+	// the queue as it is. The caller owns the clones.
+	Snapshot() []*message.Envelope
 }
 
 // queue is a queue for offline messages (QoS > 0).
@@ -120,5 +123,17 @@ func (q *queue) Drain() []*message.Envelope {
 
 	msgs := q.messages
 	q.messages = make([]*message.Envelope, 0)
+	return msgs
+}
+
+// Snapshot returns clones of all messages without removing them.
+func (q *queue) Snapshot() []*message.Envelope {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	msgs := make([]*message.Envelope, len(q.messages))
+	for i, msg := range q.messages {
+		msgs[i] = msg.Clone()
+	}
 	return msgs
 }
