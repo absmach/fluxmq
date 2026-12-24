@@ -99,6 +99,7 @@ type queueReplicationValidator interface {
 type queueCluster interface {
 	cluster.QueueConsumerDirectory
 	cluster.QueueForwarder
+	Nodes() []cluster.NodeInfo
 }
 
 type queueRaftCoordinator interface {
@@ -403,6 +404,7 @@ func NewManager(queueStore storage.QueueStore, groupStore storage.ConsumerGroupS
 		logger,
 	)
 	engine.setConsumerRemovedCallback(mgr.handleConsumersRemoved)
+	engine.onConsumersJoined = mgr.clearEphemeralDisconnect
 
 	// The facade takes ownership of what it aggregates. The core above is
 	// already complete and is not touched again.
@@ -1434,38 +1436,64 @@ func (m *Manager) forwardToRemoteNodes(ctx context.Context, msg *message.Envelop
 		return false
 	}
 
-	// Find unique remote nodes that have consumers for queues matching this topic
-	remoteNodes := make(map[string]bool)
+	nodesByQueue := make(map[string][]string)
 	for _, c := range consumers {
-		// Skip local consumers
-		if c.ProxyNodeID == m.localNodeID {
+		if c.ProxyNodeID == m.localNodeID || queueExists(c.QueueName) {
 			continue
 		}
-
-		if queueExists(c.QueueName) {
-			continue
-		}
-
-		// Check if this consumer's queue pattern matches the topic
-		queuePattern := "$queue/" + c.QueueName + "/#"
-		if matchesTopic(queuePattern, msg.Topic) {
-			remoteNodes[c.ProxyNodeID] = true
+		if matchesTopic("$queue/"+c.QueueName+"/#", msg.Topic) {
+			nodesByQueue[c.QueueName] = append(nodesByQueue[c.QueueName], c.ProxyNodeID)
 		}
 	}
 
-	// Forward to each unique remote node
-	for nodeID := range remoteNodes {
-		if err := m.cluster.ForwardQueuePublish(ctx, nodeID, msg, nil, false); err != nil {
-			m.logger.Warn("failed to forward publish to remote node",
-				slog.String("node", nodeID),
-				slog.String("topic", msg.Topic),
-				slog.String("error", err.Error()))
-		} else {
-			m.logger.Debug("forwarded publish to remote node",
-				slog.String("node", nodeID),
-				slog.String("topic", msg.Topic))
+	if m.distributionMode == DistributionReplicate {
+		m.forwardToEachNode(ctx, msg, nodesByQueue)
+		return
+	}
+	for queueName, nodes := range nodesByQueue {
+		m.forwardToOneNode(ctx, msg, queueName, nodes)
+	}
+}
+
+// forwardToOneNode stores the message on one node that has the queue, which
+// delivers it to the consumers of every node. A second node would store and
+// deliver a second copy, so it is used only when the first cannot take it. The
+// order is fixed to keep the messages of a queue in one log.
+func (m *Manager) forwardToOneNode(ctx context.Context, msg *message.Envelope, queueName string, nodes []string) {
+	slices.Sort(nodes)
+	for _, nodeID := range slices.Compact(nodes) {
+		if m.forwardToNode(ctx, msg, nodeID, []string{queueName}) {
+			return
 		}
 	}
+}
+
+// forwardToEachNode stores the message on every node with a consumer. In
+// replicate mode a node delivers only what its own log holds.
+func (m *Manager) forwardToEachNode(ctx context.Context, msg *message.Envelope, nodesByQueue map[string][]string) {
+	forwarded := make(map[string]bool)
+	for _, nodes := range nodesByQueue {
+		for _, nodeID := range nodes {
+			if !forwarded[nodeID] {
+				forwarded[nodeID] = true
+				m.forwardToNode(ctx, msg, nodeID, nil)
+			}
+		}
+	}
+}
+
+func (m *Manager) forwardToNode(ctx context.Context, msg *message.Envelope, nodeID string, targetQueues []string) bool {
+	if err := m.cluster.ForwardQueuePublish(ctx, nodeID, msg, targetQueues, false); err != nil {
+		m.logger.Warn("failed to forward publish to remote node",
+			slog.String("node", nodeID),
+			slog.String("topic", msg.Topic),
+			slog.String("error", err.Error()))
+		return false
+	}
+	m.logger.Debug("forwarded publish to remote node",
+		slog.String("node", nodeID),
+		slog.String("topic", msg.Topic))
+	return true
 }
 
 // matchesTopic checks if a filter pattern matches a topic using MQTT wildcard rules.
@@ -1786,7 +1814,11 @@ func (m *Manager) Unsubscribe(ctx context.Context, queueName, pattern string, cl
 
 // Ack acknowledges a message.
 func (m *Manager) Ack(ctx context.Context, queueName, groupID string, offset uint64) error {
-	_, err := m.stateMachine.Ack(ctx, AckCommand{
+	offset, done, err := m.settleAtOrigin(ctx, clusterv1.QueueSettlement_QUEUE_SETTLEMENT_ACK, queueName, groupID, offset, "")
+	if done {
+		return err
+	}
+	_, err = m.stateMachine.Ack(ctx, AckCommand{
 		QueueName: queueName,
 		GroupID:   groupID,
 		Offsets:   []uint64{offset},
@@ -1796,7 +1828,11 @@ func (m *Manager) Ack(ctx context.Context, queueName, groupID string, offset uin
 
 // Nack negatively acknowledges a record.
 func (m *Manager) Nack(ctx context.Context, queueName, groupID string, offset uint64) error {
-	_, err := m.stateMachine.Nack(ctx, NackCommand{
+	offset, done, err := m.settleAtOrigin(ctx, clusterv1.QueueSettlement_QUEUE_SETTLEMENT_NACK, queueName, groupID, offset, "")
+	if done {
+		return err
+	}
+	_, err = m.stateMachine.Nack(ctx, NackCommand{
 		QueueName: queueName,
 		GroupID:   groupID,
 		Offsets:   []uint64{offset},
@@ -1806,7 +1842,11 @@ func (m *Manager) Nack(ctx context.Context, queueName, groupID string, offset ui
 
 // Reject rejects a record and moves it to the DLQ.
 func (m *Manager) Reject(ctx context.Context, queueName, groupID string, offset uint64, reason string) error {
-	_, err := m.stateMachine.Reject(ctx, RejectCommand{
+	offset, done, err := m.settleAtOrigin(ctx, clusterv1.QueueSettlement_QUEUE_SETTLEMENT_REJECT, queueName, groupID, offset, reason)
+	if done {
+		return err
+	}
+	_, err = m.stateMachine.Reject(ctx, RejectCommand{
 		QueueName: queueName,
 		GroupID:   groupID,
 		Offsets:   []uint64{offset},

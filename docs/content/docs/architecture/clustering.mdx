@@ -200,6 +200,13 @@ sequenceDiagram
 
 ### Acks, Cursors, and Consistency
 
+For queues without replication, in `forward` mode:
+
+- Each message is stored on one node. That is the node it was published on, or, if that node does not have the queue, one of the nodes with a consumer.
+- The storing node delivers to the consumers of every node and keeps the state of the consumer group for its messages.
+- An ack, nack, or reject is sent to the storing node, whichever node the client is connected to. If that node cannot be reached within 2 seconds, the settlement is lost and the message is delivered again after the visibility timeout.
+- When a consumer's node fails, its unacknowledged messages go to other consumers of the group. When the storing node fails, its messages are unavailable until it returns.
+
 For replicated queues:
 
 - Acks, cursor updates, and PEL changes are leader-owned and replicated.

@@ -25,6 +25,8 @@ type (
 	RouteQueueMessageResp   = connect.Response[clusterv1.RouteQueueMessageResponse]
 	RouteQueueBatchReq      = connect.Request[clusterv1.RouteQueueBatchRequest]
 	RouteQueueBatchResp     = connect.Response[clusterv1.RouteQueueBatchResponse]
+	SettleQueueMessageReq   = connect.Request[clusterv1.SettleQueueMessageRequest]
+	SettleQueueMessageResp  = connect.Response[clusterv1.SettleQueueMessageResponse]
 	ForwardGroupOpReq       = connect.Request[clusterv1.ForwardGroupOpRequest]
 	ForwardGroupOpResp      = connect.Response[clusterv1.ForwardGroupOpResponse]
 	ForwardPublishBatchReq  = connect.Request[clusterv1.ForwardPublishBatchRequest]

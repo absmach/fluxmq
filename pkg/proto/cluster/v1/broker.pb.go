@@ -71,6 +71,58 @@ func (TakeoverFailureReason) EnumDescriptor() ([]byte, []int) {
 	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{0}
 }
 
+type QueueSettlement int32
+
+const (
+	QueueSettlement_QUEUE_SETTLEMENT_UNSPECIFIED QueueSettlement = 0
+	QueueSettlement_QUEUE_SETTLEMENT_ACK         QueueSettlement = 1
+	QueueSettlement_QUEUE_SETTLEMENT_NACK        QueueSettlement = 2
+	QueueSettlement_QUEUE_SETTLEMENT_REJECT      QueueSettlement = 3
+)
+
+// Enum value maps for QueueSettlement.
+var (
+	QueueSettlement_name = map[int32]string{
+		0: "QUEUE_SETTLEMENT_UNSPECIFIED",
+		1: "QUEUE_SETTLEMENT_ACK",
+		2: "QUEUE_SETTLEMENT_NACK",
+		3: "QUEUE_SETTLEMENT_REJECT",
+	}
+	QueueSettlement_value = map[string]int32{
+		"QUEUE_SETTLEMENT_UNSPECIFIED": 0,
+		"QUEUE_SETTLEMENT_ACK":         1,
+		"QUEUE_SETTLEMENT_NACK":        2,
+		"QUEUE_SETTLEMENT_REJECT":      3,
+	}
+)
+
+func (x QueueSettlement) Enum() *QueueSettlement {
+	p := new(QueueSettlement)
+	*p = x
+	return p
+}
+
+func (x QueueSettlement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (QueueSettlement) Descriptor() protoreflect.EnumDescriptor {
+	return file_cluster_v1_broker_proto_enumTypes[1].Descriptor()
+}
+
+func (QueueSettlement) Type() protoreflect.EnumType {
+	return &file_cluster_v1_broker_proto_enumTypes[1]
+}
+
+func (x QueueSettlement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use QueueSettlement.Descriptor instead.
+func (QueueSettlement) EnumDescriptor() ([]byte, []int) {
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{1}
+}
+
 type PublishRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// client_id routes the publish and is readable without decoding the message.
@@ -1694,6 +1746,136 @@ func (x *RouteQueueBatchResponse) GetFailures() []*RouteQueueBatchError {
 	return nil
 }
 
+type SettleQueueMessageRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	QueueName string                 `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
+	GroupId   string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	// offset is the position in the queue log of the receiving node.
+	Offset     uint64          `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Settlement QueueSettlement `protobuf:"varint,4,opt,name=settlement,proto3,enum=fluxmq.cluster.v1.QueueSettlement" json:"settlement,omitempty"`
+	// reason applies to a rejection.
+	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettleQueueMessageRequest) Reset() {
+	*x = SettleQueueMessageRequest{}
+	mi := &file_cluster_v1_broker_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettleQueueMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettleQueueMessageRequest) ProtoMessage() {}
+
+func (x *SettleQueueMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_v1_broker_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettleQueueMessageRequest.ProtoReflect.Descriptor instead.
+func (*SettleQueueMessageRequest) Descriptor() ([]byte, []int) {
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SettleQueueMessageRequest) GetQueueName() string {
+	if x != nil {
+		return x.QueueName
+	}
+	return ""
+}
+
+func (x *SettleQueueMessageRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *SettleQueueMessageRequest) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *SettleQueueMessageRequest) GetSettlement() QueueSettlement {
+	if x != nil {
+		return x.Settlement
+	}
+	return QueueSettlement_QUEUE_SETTLEMENT_UNSPECIFIED
+}
+
+func (x *SettleQueueMessageRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type SettleQueueMessageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	Error         string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettleQueueMessageResponse) Reset() {
+	*x = SettleQueueMessageResponse{}
+	mi := &file_cluster_v1_broker_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettleQueueMessageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettleQueueMessageResponse) ProtoMessage() {}
+
+func (x *SettleQueueMessageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_v1_broker_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettleQueueMessageResponse.ProtoReflect.Descriptor instead.
+func (*SettleQueueMessageResponse) Descriptor() ([]byte, []int) {
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *SettleQueueMessageResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *SettleQueueMessageResponse) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 // ForwardGroupOpRequest carries a consumer group mutation from a follower to
 // the Raft leader.
 type ForwardGroupOpRequest struct {
@@ -1706,7 +1888,7 @@ type ForwardGroupOpRequest struct {
 
 func (x *ForwardGroupOpRequest) Reset() {
 	*x = ForwardGroupOpRequest{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[25]
+	mi := &file_cluster_v1_broker_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1718,7 +1900,7 @@ func (x *ForwardGroupOpRequest) String() string {
 func (*ForwardGroupOpRequest) ProtoMessage() {}
 
 func (x *ForwardGroupOpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[25]
+	mi := &file_cluster_v1_broker_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1731,7 +1913,7 @@ func (x *ForwardGroupOpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardGroupOpRequest.ProtoReflect.Descriptor instead.
 func (*ForwardGroupOpRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{25}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ForwardGroupOpRequest) GetQueueName() string {
@@ -1775,7 +1957,7 @@ type GroupOperation struct {
 
 func (x *GroupOperation) Reset() {
 	*x = GroupOperation{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[26]
+	mi := &file_cluster_v1_broker_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1787,7 +1969,7 @@ func (x *GroupOperation) String() string {
 func (*GroupOperation) ProtoMessage() {}
 
 func (x *GroupOperation) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[26]
+	mi := &file_cluster_v1_broker_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1800,7 +1982,7 @@ func (x *GroupOperation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupOperation.ProtoReflect.Descriptor instead.
 func (*GroupOperation) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{26}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GroupOperation) GetQueueName() string {
@@ -2009,7 +2191,7 @@ type CreateGroupOp struct {
 
 func (x *CreateGroupOp) Reset() {
 	*x = CreateGroupOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[27]
+	mi := &file_cluster_v1_broker_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2021,7 +2203,7 @@ func (x *CreateGroupOp) String() string {
 func (*CreateGroupOp) ProtoMessage() {}
 
 func (x *CreateGroupOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[27]
+	mi := &file_cluster_v1_broker_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2034,7 +2216,7 @@ func (x *CreateGroupOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateGroupOp.ProtoReflect.Descriptor instead.
 func (*CreateGroupOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{27}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CreateGroupOp) GetGroup() *ConsumerGroupState {
@@ -2053,7 +2235,7 @@ type UpdateGroupOp struct {
 
 func (x *UpdateGroupOp) Reset() {
 	*x = UpdateGroupOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[28]
+	mi := &file_cluster_v1_broker_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2065,7 +2247,7 @@ func (x *UpdateGroupOp) String() string {
 func (*UpdateGroupOp) ProtoMessage() {}
 
 func (x *UpdateGroupOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[28]
+	mi := &file_cluster_v1_broker_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2078,7 +2260,7 @@ func (x *UpdateGroupOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateGroupOp.ProtoReflect.Descriptor instead.
 func (*UpdateGroupOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{28}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *UpdateGroupOp) GetGroup() *ConsumerGroupState {
@@ -2097,7 +2279,7 @@ type DeleteGroupOp struct {
 
 func (x *DeleteGroupOp) Reset() {
 	*x = DeleteGroupOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[29]
+	mi := &file_cluster_v1_broker_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2109,7 +2291,7 @@ func (x *DeleteGroupOp) String() string {
 func (*DeleteGroupOp) ProtoMessage() {}
 
 func (x *DeleteGroupOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[29]
+	mi := &file_cluster_v1_broker_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2122,7 +2304,7 @@ func (x *DeleteGroupOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteGroupOp.ProtoReflect.Descriptor instead.
 func (*DeleteGroupOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{29}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{31}
 }
 
 type UpdateCursorOp struct {
@@ -2134,7 +2316,7 @@ type UpdateCursorOp struct {
 
 func (x *UpdateCursorOp) Reset() {
 	*x = UpdateCursorOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[30]
+	mi := &file_cluster_v1_broker_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2146,7 +2328,7 @@ func (x *UpdateCursorOp) String() string {
 func (*UpdateCursorOp) ProtoMessage() {}
 
 func (x *UpdateCursorOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[30]
+	mi := &file_cluster_v1_broker_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2159,7 +2341,7 @@ func (x *UpdateCursorOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCursorOp.ProtoReflect.Descriptor instead.
 func (*UpdateCursorOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{30}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UpdateCursorOp) GetCursor() uint64 {
@@ -2178,7 +2360,7 @@ type UpdateCommittedOp struct {
 
 func (x *UpdateCommittedOp) Reset() {
 	*x = UpdateCommittedOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[31]
+	mi := &file_cluster_v1_broker_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2190,7 +2372,7 @@ func (x *UpdateCommittedOp) String() string {
 func (*UpdateCommittedOp) ProtoMessage() {}
 
 func (x *UpdateCommittedOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[31]
+	mi := &file_cluster_v1_broker_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2203,7 +2385,7 @@ func (x *UpdateCommittedOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCommittedOp.ProtoReflect.Descriptor instead.
 func (*UpdateCommittedOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{31}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *UpdateCommittedOp) GetCommitted() uint64 {
@@ -2222,7 +2404,7 @@ type AddPendingOp struct {
 
 func (x *AddPendingOp) Reset() {
 	*x = AddPendingOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[32]
+	mi := &file_cluster_v1_broker_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2234,7 +2416,7 @@ func (x *AddPendingOp) String() string {
 func (*AddPendingOp) ProtoMessage() {}
 
 func (x *AddPendingOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[32]
+	mi := &file_cluster_v1_broker_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2247,7 +2429,7 @@ func (x *AddPendingOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPendingOp.ProtoReflect.Descriptor instead.
 func (*AddPendingOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{32}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *AddPendingOp) GetEntry() *PendingEntryState {
@@ -2267,7 +2449,7 @@ type RemovePendingOp struct {
 
 func (x *RemovePendingOp) Reset() {
 	*x = RemovePendingOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[33]
+	mi := &file_cluster_v1_broker_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2279,7 +2461,7 @@ func (x *RemovePendingOp) String() string {
 func (*RemovePendingOp) ProtoMessage() {}
 
 func (x *RemovePendingOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[33]
+	mi := &file_cluster_v1_broker_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2292,7 +2474,7 @@ func (x *RemovePendingOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePendingOp.ProtoReflect.Descriptor instead.
 func (*RemovePendingOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{33}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RemovePendingOp) GetConsumerId() string {
@@ -2320,7 +2502,7 @@ type TransferPendingOp struct {
 
 func (x *TransferPendingOp) Reset() {
 	*x = TransferPendingOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[34]
+	mi := &file_cluster_v1_broker_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2332,7 +2514,7 @@ func (x *TransferPendingOp) String() string {
 func (*TransferPendingOp) ProtoMessage() {}
 
 func (x *TransferPendingOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[34]
+	mi := &file_cluster_v1_broker_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2345,7 +2527,7 @@ func (x *TransferPendingOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferPendingOp.ProtoReflect.Descriptor instead.
 func (*TransferPendingOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{34}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *TransferPendingOp) GetOffset() uint64 {
@@ -2378,7 +2560,7 @@ type RegisterConsumerOp struct {
 
 func (x *RegisterConsumerOp) Reset() {
 	*x = RegisterConsumerOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[35]
+	mi := &file_cluster_v1_broker_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2390,7 +2572,7 @@ func (x *RegisterConsumerOp) String() string {
 func (*RegisterConsumerOp) ProtoMessage() {}
 
 func (x *RegisterConsumerOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[35]
+	mi := &file_cluster_v1_broker_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2403,7 +2585,7 @@ func (x *RegisterConsumerOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterConsumerOp.ProtoReflect.Descriptor instead.
 func (*RegisterConsumerOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{35}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RegisterConsumerOp) GetConsumer() *ConsumerState {
@@ -2422,7 +2604,7 @@ type UnregisterConsumerOp struct {
 
 func (x *UnregisterConsumerOp) Reset() {
 	*x = UnregisterConsumerOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[36]
+	mi := &file_cluster_v1_broker_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2434,7 +2616,7 @@ func (x *UnregisterConsumerOp) String() string {
 func (*UnregisterConsumerOp) ProtoMessage() {}
 
 func (x *UnregisterConsumerOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[36]
+	mi := &file_cluster_v1_broker_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2447,7 +2629,7 @@ func (x *UnregisterConsumerOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnregisterConsumerOp.ProtoReflect.Descriptor instead.
 func (*UnregisterConsumerOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{36}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *UnregisterConsumerOp) GetConsumerId() string {
@@ -2467,7 +2649,7 @@ type RequeuePendingOp struct {
 
 func (x *RequeuePendingOp) Reset() {
 	*x = RequeuePendingOp{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[37]
+	mi := &file_cluster_v1_broker_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2479,7 +2661,7 @@ func (x *RequeuePendingOp) String() string {
 func (*RequeuePendingOp) ProtoMessage() {}
 
 func (x *RequeuePendingOp) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[37]
+	mi := &file_cluster_v1_broker_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2492,7 +2674,7 @@ func (x *RequeuePendingOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequeuePendingOp.ProtoReflect.Descriptor instead.
 func (*RequeuePendingOp) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{37}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *RequeuePendingOp) GetConsumerId() string {
@@ -2530,7 +2712,7 @@ type ConsumerGroupState struct {
 
 func (x *ConsumerGroupState) Reset() {
 	*x = ConsumerGroupState{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[38]
+	mi := &file_cluster_v1_broker_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2542,7 +2724,7 @@ func (x *ConsumerGroupState) String() string {
 func (*ConsumerGroupState) ProtoMessage() {}
 
 func (x *ConsumerGroupState) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[38]
+	mi := &file_cluster_v1_broker_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2555,7 +2737,7 @@ func (x *ConsumerGroupState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumerGroupState.ProtoReflect.Descriptor instead.
 func (*ConsumerGroupState) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{38}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ConsumerGroupState) GetId() string {
@@ -2638,7 +2820,7 @@ type QueueCursorState struct {
 
 func (x *QueueCursorState) Reset() {
 	*x = QueueCursorState{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[39]
+	mi := &file_cluster_v1_broker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2650,7 +2832,7 @@ func (x *QueueCursorState) String() string {
 func (*QueueCursorState) ProtoMessage() {}
 
 func (x *QueueCursorState) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[39]
+	mi := &file_cluster_v1_broker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2663,7 +2845,7 @@ func (x *QueueCursorState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueCursorState.ProtoReflect.Descriptor instead.
 func (*QueueCursorState) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{39}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *QueueCursorState) GetCursor() uint64 {
@@ -2692,7 +2874,7 @@ type PendingEntryState struct {
 
 func (x *PendingEntryState) Reset() {
 	*x = PendingEntryState{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[40]
+	mi := &file_cluster_v1_broker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2704,7 +2886,7 @@ func (x *PendingEntryState) String() string {
 func (*PendingEntryState) ProtoMessage() {}
 
 func (x *PendingEntryState) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[40]
+	mi := &file_cluster_v1_broker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2717,7 +2899,7 @@ func (x *PendingEntryState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingEntryState.ProtoReflect.Descriptor instead.
 func (*PendingEntryState) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{40}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PendingEntryState) GetOffset() uint64 {
@@ -2761,7 +2943,7 @@ type ConsumerState struct {
 
 func (x *ConsumerState) Reset() {
 	*x = ConsumerState{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[41]
+	mi := &file_cluster_v1_broker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2773,7 +2955,7 @@ func (x *ConsumerState) String() string {
 func (*ConsumerState) ProtoMessage() {}
 
 func (x *ConsumerState) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[41]
+	mi := &file_cluster_v1_broker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2786,7 +2968,7 @@ func (x *ConsumerState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumerState.ProtoReflect.Descriptor instead.
 func (*ConsumerState) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{41}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ConsumerState) GetId() string {
@@ -2834,7 +3016,7 @@ type ForwardGroupOpResponse struct {
 
 func (x *ForwardGroupOpResponse) Reset() {
 	*x = ForwardGroupOpResponse{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[42]
+	mi := &file_cluster_v1_broker_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2846,7 +3028,7 @@ func (x *ForwardGroupOpResponse) String() string {
 func (*ForwardGroupOpResponse) ProtoMessage() {}
 
 func (x *ForwardGroupOpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[42]
+	mi := &file_cluster_v1_broker_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2859,7 +3041,7 @@ func (x *ForwardGroupOpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardGroupOpResponse.ProtoReflect.Descriptor instead.
 func (*ForwardGroupOpResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{42}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ForwardGroupOpResponse) GetSuccess() bool {
@@ -2889,7 +3071,7 @@ type ForwardPublishRequest struct {
 
 func (x *ForwardPublishRequest) Reset() {
 	*x = ForwardPublishRequest{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[43]
+	mi := &file_cluster_v1_broker_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2901,7 +3083,7 @@ func (x *ForwardPublishRequest) String() string {
 func (*ForwardPublishRequest) ProtoMessage() {}
 
 func (x *ForwardPublishRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[43]
+	mi := &file_cluster_v1_broker_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2914,7 +3096,7 @@ func (x *ForwardPublishRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardPublishRequest.ProtoReflect.Descriptor instead.
 func (*ForwardPublishRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{43}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ForwardPublishRequest) GetEnvelope() []byte {
@@ -2933,7 +3115,7 @@ type ForwardPublishBatchRequest struct {
 
 func (x *ForwardPublishBatchRequest) Reset() {
 	*x = ForwardPublishBatchRequest{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[44]
+	mi := &file_cluster_v1_broker_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2945,7 +3127,7 @@ func (x *ForwardPublishBatchRequest) String() string {
 func (*ForwardPublishBatchRequest) ProtoMessage() {}
 
 func (x *ForwardPublishBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[44]
+	mi := &file_cluster_v1_broker_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2958,7 +3140,7 @@ func (x *ForwardPublishBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardPublishBatchRequest.ProtoReflect.Descriptor instead.
 func (*ForwardPublishBatchRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{44}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ForwardPublishBatchRequest) GetMessages() []*ForwardPublishRequest {
@@ -2979,7 +3161,7 @@ type ForwardPublishBatchError struct {
 
 func (x *ForwardPublishBatchError) Reset() {
 	*x = ForwardPublishBatchError{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[45]
+	mi := &file_cluster_v1_broker_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2991,7 +3173,7 @@ func (x *ForwardPublishBatchError) String() string {
 func (*ForwardPublishBatchError) ProtoMessage() {}
 
 func (x *ForwardPublishBatchError) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[45]
+	mi := &file_cluster_v1_broker_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3004,7 +3186,7 @@ func (x *ForwardPublishBatchError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardPublishBatchError.ProtoReflect.Descriptor instead.
 func (*ForwardPublishBatchError) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{45}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ForwardPublishBatchError) GetIndex() uint32 {
@@ -3040,7 +3222,7 @@ type ForwardPublishBatchResponse struct {
 
 func (x *ForwardPublishBatchResponse) Reset() {
 	*x = ForwardPublishBatchResponse{}
-	mi := &file_cluster_v1_broker_proto_msgTypes[46]
+	mi := &file_cluster_v1_broker_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3052,7 +3234,7 @@ func (x *ForwardPublishBatchResponse) String() string {
 func (*ForwardPublishBatchResponse) ProtoMessage() {}
 
 func (x *ForwardPublishBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_v1_broker_proto_msgTypes[46]
+	mi := &file_cluster_v1_broker_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3065,7 +3247,7 @@ func (x *ForwardPublishBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardPublishBatchResponse.ProtoReflect.Descriptor instead.
 func (*ForwardPublishBatchResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{46}
+	return file_cluster_v1_broker_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ForwardPublishBatchResponse) GetSuccess() bool {
@@ -3230,7 +3412,19 @@ const file_cluster_v1_broker_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x1c\n" +
 	"\tdelivered\x18\x03 \x01(\rR\tdelivered\x12C\n" +
-	"\bfailures\x18\x04 \x03(\v2'.fluxmq.cluster.v1.RouteQueueBatchErrorR\bfailures\"\x86\x01\n" +
+	"\bfailures\x18\x04 \x03(\v2'.fluxmq.cluster.v1.RouteQueueBatchErrorR\bfailures\"\xc9\x01\n" +
+	"\x19SettleQueueMessageRequest\x12\x1d\n" +
+	"\n" +
+	"queue_name\x18\x01 \x01(\tR\tqueueName\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12B\n" +
+	"\n" +
+	"settlement\x18\x04 \x01(\x0e2\".fluxmq.cluster.v1.QueueSettlementR\n" +
+	"settlement\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"L\n" +
+	"\x1aSettleQueueMessageResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\x86\x01\n" +
 	"\x15ForwardGroupOpRequest\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x01 \x01(\tR\tqueueName\x12?\n" +
@@ -3334,7 +3528,12 @@ const file_cluster_v1_broker_proto_rawDesc = "" +
 	"\bfailures\x18\x04 \x03(\v2+.fluxmq.cluster.v1.ForwardPublishBatchErrorR\bfailures*o\n" +
 	"\x15TakeoverFailureReason\x12'\n" +
 	"#TAKEOVER_FAILURE_REASON_UNSPECIFIED\x10\x00\x12-\n" +
-	")TAKEOVER_FAILURE_REASON_IDENTITY_MISMATCH\x10\x012\xff\a\n" +
+	")TAKEOVER_FAILURE_REASON_IDENTITY_MISMATCH\x10\x01*\x85\x01\n" +
+	"\x0fQueueSettlement\x12 \n" +
+	"\x1cQUEUE_SETTLEMENT_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14QUEUE_SETTLEMENT_ACK\x10\x01\x12\x19\n" +
+	"\x15QUEUE_SETTLEMENT_NACK\x10\x02\x12\x1b\n" +
+	"\x17QUEUE_SETTLEMENT_REJECT\x10\x032\xf2\b\n" +
 	"\rBrokerService\x12U\n" +
 	"\fRoutePublish\x12!.fluxmq.cluster.v1.PublishRequest\x1a\".fluxmq.cluster.v1.PublishResponse\x12d\n" +
 	"\x11RoutePublishBatch\x12&.fluxmq.cluster.v1.PublishBatchRequest\x1a'.fluxmq.cluster.v1.PublishBatchResponse\x12Z\n" +
@@ -3344,7 +3543,8 @@ const file_cluster_v1_broker_proto_rawDesc = "" +
 	"\rEnqueueRemote\x12'.fluxmq.cluster.v1.EnqueueRemoteRequest\x1a(.fluxmq.cluster.v1.EnqueueRemoteResponse\x12n\n" +
 	"\x11RouteQueueMessage\x12+.fluxmq.cluster.v1.RouteQueueMessageRequest\x1a,.fluxmq.cluster.v1.RouteQueueMessageResponse\x12h\n" +
 	"\x0fRouteQueueBatch\x12).fluxmq.cluster.v1.RouteQueueBatchRequest\x1a*.fluxmq.cluster.v1.RouteQueueBatchResponse\x12e\n" +
-	"\x0eForwardGroupOp\x12(.fluxmq.cluster.v1.ForwardGroupOpRequest\x1a).fluxmq.cluster.v1.ForwardGroupOpResponse\x12t\n" +
+	"\x0eForwardGroupOp\x12(.fluxmq.cluster.v1.ForwardGroupOpRequest\x1a).fluxmq.cluster.v1.ForwardGroupOpResponse\x12q\n" +
+	"\x12SettleQueueMessage\x12,.fluxmq.cluster.v1.SettleQueueMessageRequest\x1a-.fluxmq.cluster.v1.SettleQueueMessageResponse\x12t\n" +
 	"\x13ForwardPublishBatch\x12-.fluxmq.cluster.v1.ForwardPublishBatchRequest\x1a..fluxmq.cluster.v1.ForwardPublishBatchResponseB\xc4\x01\n" +
 	"\x15com.fluxmq.cluster.v1B\vBrokerProtoP\x01Z8github.com/absmach/fluxmq/pkg/proto/cluster/v1;clusterv1\xa2\x02\x03FCX\xaa\x02\x11Fluxmq.Cluster.V1\xca\x02\x11Fluxmq\\Cluster\\V1\xe2\x02\x1dFluxmq\\Cluster\\V1\\GPBMetadata\xea\x02\x13Fluxmq::Cluster::V1b\x06proto3"
 
@@ -3360,127 +3560,133 @@ func file_cluster_v1_broker_proto_rawDescGZIP() []byte {
 	return file_cluster_v1_broker_proto_rawDescData
 }
 
-var file_cluster_v1_broker_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_cluster_v1_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_cluster_v1_broker_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_cluster_v1_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_cluster_v1_broker_proto_goTypes = []any{
 	(TakeoverFailureReason)(0),          // 0: fluxmq.cluster.v1.TakeoverFailureReason
-	(*PublishRequest)(nil),              // 1: fluxmq.cluster.v1.PublishRequest
-	(*PublishResponse)(nil),             // 2: fluxmq.cluster.v1.PublishResponse
-	(*PublishBatchRequest)(nil),         // 3: fluxmq.cluster.v1.PublishBatchRequest
-	(*PublishBatchError)(nil),           // 4: fluxmq.cluster.v1.PublishBatchError
-	(*PublishBatchResponse)(nil),        // 5: fluxmq.cluster.v1.PublishBatchResponse
-	(*TakeoverRequest)(nil),             // 6: fluxmq.cluster.v1.TakeoverRequest
-	(*SessionIdentityGuard)(nil),        // 7: fluxmq.cluster.v1.SessionIdentityGuard
-	(*TakeoverResponse)(nil),            // 8: fluxmq.cluster.v1.TakeoverResponse
-	(*SessionState)(nil),                // 9: fluxmq.cluster.v1.SessionState
-	(*InflightMessage)(nil),             // 10: fluxmq.cluster.v1.InflightMessage
-	(*QueuedMessage)(nil),               // 11: fluxmq.cluster.v1.QueuedMessage
-	(*Subscription)(nil),                // 12: fluxmq.cluster.v1.Subscription
-	(*WillMessage)(nil),                 // 13: fluxmq.cluster.v1.WillMessage
-	(*FetchRetainedRequest)(nil),        // 14: fluxmq.cluster.v1.FetchRetainedRequest
-	(*FetchRetainedResponse)(nil),       // 15: fluxmq.cluster.v1.FetchRetainedResponse
-	(*RetainedMessage)(nil),             // 16: fluxmq.cluster.v1.RetainedMessage
-	(*FetchWillRequest)(nil),            // 17: fluxmq.cluster.v1.FetchWillRequest
-	(*FetchWillResponse)(nil),           // 18: fluxmq.cluster.v1.FetchWillResponse
-	(*EnqueueRemoteRequest)(nil),        // 19: fluxmq.cluster.v1.EnqueueRemoteRequest
-	(*EnqueueRemoteResponse)(nil),       // 20: fluxmq.cluster.v1.EnqueueRemoteResponse
-	(*RouteQueueMessageRequest)(nil),    // 21: fluxmq.cluster.v1.RouteQueueMessageRequest
-	(*RouteQueueMessageResponse)(nil),   // 22: fluxmq.cluster.v1.RouteQueueMessageResponse
-	(*RouteQueueBatchRequest)(nil),      // 23: fluxmq.cluster.v1.RouteQueueBatchRequest
-	(*RouteQueueBatchError)(nil),        // 24: fluxmq.cluster.v1.RouteQueueBatchError
-	(*RouteQueueBatchResponse)(nil),     // 25: fluxmq.cluster.v1.RouteQueueBatchResponse
-	(*ForwardGroupOpRequest)(nil),       // 26: fluxmq.cluster.v1.ForwardGroupOpRequest
-	(*GroupOperation)(nil),              // 27: fluxmq.cluster.v1.GroupOperation
-	(*CreateGroupOp)(nil),               // 28: fluxmq.cluster.v1.CreateGroupOp
-	(*UpdateGroupOp)(nil),               // 29: fluxmq.cluster.v1.UpdateGroupOp
-	(*DeleteGroupOp)(nil),               // 30: fluxmq.cluster.v1.DeleteGroupOp
-	(*UpdateCursorOp)(nil),              // 31: fluxmq.cluster.v1.UpdateCursorOp
-	(*UpdateCommittedOp)(nil),           // 32: fluxmq.cluster.v1.UpdateCommittedOp
-	(*AddPendingOp)(nil),                // 33: fluxmq.cluster.v1.AddPendingOp
-	(*RemovePendingOp)(nil),             // 34: fluxmq.cluster.v1.RemovePendingOp
-	(*TransferPendingOp)(nil),           // 35: fluxmq.cluster.v1.TransferPendingOp
-	(*RegisterConsumerOp)(nil),          // 36: fluxmq.cluster.v1.RegisterConsumerOp
-	(*UnregisterConsumerOp)(nil),        // 37: fluxmq.cluster.v1.UnregisterConsumerOp
-	(*RequeuePendingOp)(nil),            // 38: fluxmq.cluster.v1.RequeuePendingOp
-	(*ConsumerGroupState)(nil),          // 39: fluxmq.cluster.v1.ConsumerGroupState
-	(*QueueCursorState)(nil),            // 40: fluxmq.cluster.v1.QueueCursorState
-	(*PendingEntryState)(nil),           // 41: fluxmq.cluster.v1.PendingEntryState
-	(*ConsumerState)(nil),               // 42: fluxmq.cluster.v1.ConsumerState
-	(*ForwardGroupOpResponse)(nil),      // 43: fluxmq.cluster.v1.ForwardGroupOpResponse
-	(*ForwardPublishRequest)(nil),       // 44: fluxmq.cluster.v1.ForwardPublishRequest
-	(*ForwardPublishBatchRequest)(nil),  // 45: fluxmq.cluster.v1.ForwardPublishBatchRequest
-	(*ForwardPublishBatchError)(nil),    // 46: fluxmq.cluster.v1.ForwardPublishBatchError
-	(*ForwardPublishBatchResponse)(nil), // 47: fluxmq.cluster.v1.ForwardPublishBatchResponse
-	nil,                                 // 48: fluxmq.cluster.v1.WillMessage.PropertiesEntry
-	(*timestamppb.Timestamp)(nil),       // 49: google.protobuf.Timestamp
+	(QueueSettlement)(0),                // 1: fluxmq.cluster.v1.QueueSettlement
+	(*PublishRequest)(nil),              // 2: fluxmq.cluster.v1.PublishRequest
+	(*PublishResponse)(nil),             // 3: fluxmq.cluster.v1.PublishResponse
+	(*PublishBatchRequest)(nil),         // 4: fluxmq.cluster.v1.PublishBatchRequest
+	(*PublishBatchError)(nil),           // 5: fluxmq.cluster.v1.PublishBatchError
+	(*PublishBatchResponse)(nil),        // 6: fluxmq.cluster.v1.PublishBatchResponse
+	(*TakeoverRequest)(nil),             // 7: fluxmq.cluster.v1.TakeoverRequest
+	(*SessionIdentityGuard)(nil),        // 8: fluxmq.cluster.v1.SessionIdentityGuard
+	(*TakeoverResponse)(nil),            // 9: fluxmq.cluster.v1.TakeoverResponse
+	(*SessionState)(nil),                // 10: fluxmq.cluster.v1.SessionState
+	(*InflightMessage)(nil),             // 11: fluxmq.cluster.v1.InflightMessage
+	(*QueuedMessage)(nil),               // 12: fluxmq.cluster.v1.QueuedMessage
+	(*Subscription)(nil),                // 13: fluxmq.cluster.v1.Subscription
+	(*WillMessage)(nil),                 // 14: fluxmq.cluster.v1.WillMessage
+	(*FetchRetainedRequest)(nil),        // 15: fluxmq.cluster.v1.FetchRetainedRequest
+	(*FetchRetainedResponse)(nil),       // 16: fluxmq.cluster.v1.FetchRetainedResponse
+	(*RetainedMessage)(nil),             // 17: fluxmq.cluster.v1.RetainedMessage
+	(*FetchWillRequest)(nil),            // 18: fluxmq.cluster.v1.FetchWillRequest
+	(*FetchWillResponse)(nil),           // 19: fluxmq.cluster.v1.FetchWillResponse
+	(*EnqueueRemoteRequest)(nil),        // 20: fluxmq.cluster.v1.EnqueueRemoteRequest
+	(*EnqueueRemoteResponse)(nil),       // 21: fluxmq.cluster.v1.EnqueueRemoteResponse
+	(*RouteQueueMessageRequest)(nil),    // 22: fluxmq.cluster.v1.RouteQueueMessageRequest
+	(*RouteQueueMessageResponse)(nil),   // 23: fluxmq.cluster.v1.RouteQueueMessageResponse
+	(*RouteQueueBatchRequest)(nil),      // 24: fluxmq.cluster.v1.RouteQueueBatchRequest
+	(*RouteQueueBatchError)(nil),        // 25: fluxmq.cluster.v1.RouteQueueBatchError
+	(*RouteQueueBatchResponse)(nil),     // 26: fluxmq.cluster.v1.RouteQueueBatchResponse
+	(*SettleQueueMessageRequest)(nil),   // 27: fluxmq.cluster.v1.SettleQueueMessageRequest
+	(*SettleQueueMessageResponse)(nil),  // 28: fluxmq.cluster.v1.SettleQueueMessageResponse
+	(*ForwardGroupOpRequest)(nil),       // 29: fluxmq.cluster.v1.ForwardGroupOpRequest
+	(*GroupOperation)(nil),              // 30: fluxmq.cluster.v1.GroupOperation
+	(*CreateGroupOp)(nil),               // 31: fluxmq.cluster.v1.CreateGroupOp
+	(*UpdateGroupOp)(nil),               // 32: fluxmq.cluster.v1.UpdateGroupOp
+	(*DeleteGroupOp)(nil),               // 33: fluxmq.cluster.v1.DeleteGroupOp
+	(*UpdateCursorOp)(nil),              // 34: fluxmq.cluster.v1.UpdateCursorOp
+	(*UpdateCommittedOp)(nil),           // 35: fluxmq.cluster.v1.UpdateCommittedOp
+	(*AddPendingOp)(nil),                // 36: fluxmq.cluster.v1.AddPendingOp
+	(*RemovePendingOp)(nil),             // 37: fluxmq.cluster.v1.RemovePendingOp
+	(*TransferPendingOp)(nil),           // 38: fluxmq.cluster.v1.TransferPendingOp
+	(*RegisterConsumerOp)(nil),          // 39: fluxmq.cluster.v1.RegisterConsumerOp
+	(*UnregisterConsumerOp)(nil),        // 40: fluxmq.cluster.v1.UnregisterConsumerOp
+	(*RequeuePendingOp)(nil),            // 41: fluxmq.cluster.v1.RequeuePendingOp
+	(*ConsumerGroupState)(nil),          // 42: fluxmq.cluster.v1.ConsumerGroupState
+	(*QueueCursorState)(nil),            // 43: fluxmq.cluster.v1.QueueCursorState
+	(*PendingEntryState)(nil),           // 44: fluxmq.cluster.v1.PendingEntryState
+	(*ConsumerState)(nil),               // 45: fluxmq.cluster.v1.ConsumerState
+	(*ForwardGroupOpResponse)(nil),      // 46: fluxmq.cluster.v1.ForwardGroupOpResponse
+	(*ForwardPublishRequest)(nil),       // 47: fluxmq.cluster.v1.ForwardPublishRequest
+	(*ForwardPublishBatchRequest)(nil),  // 48: fluxmq.cluster.v1.ForwardPublishBatchRequest
+	(*ForwardPublishBatchError)(nil),    // 49: fluxmq.cluster.v1.ForwardPublishBatchError
+	(*ForwardPublishBatchResponse)(nil), // 50: fluxmq.cluster.v1.ForwardPublishBatchResponse
+	nil,                                 // 51: fluxmq.cluster.v1.WillMessage.PropertiesEntry
+	(*timestamppb.Timestamp)(nil),       // 52: google.protobuf.Timestamp
 }
 var file_cluster_v1_broker_proto_depIdxs = []int32{
-	1,  // 0: fluxmq.cluster.v1.PublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.PublishRequest
-	4,  // 1: fluxmq.cluster.v1.PublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.PublishBatchError
-	7,  // 2: fluxmq.cluster.v1.TakeoverRequest.identity_guard:type_name -> fluxmq.cluster.v1.SessionIdentityGuard
-	9,  // 3: fluxmq.cluster.v1.TakeoverResponse.session_state:type_name -> fluxmq.cluster.v1.SessionState
+	2,  // 0: fluxmq.cluster.v1.PublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.PublishRequest
+	5,  // 1: fluxmq.cluster.v1.PublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.PublishBatchError
+	8,  // 2: fluxmq.cluster.v1.TakeoverRequest.identity_guard:type_name -> fluxmq.cluster.v1.SessionIdentityGuard
+	10, // 3: fluxmq.cluster.v1.TakeoverResponse.session_state:type_name -> fluxmq.cluster.v1.SessionState
 	0,  // 4: fluxmq.cluster.v1.TakeoverResponse.failure_reason:type_name -> fluxmq.cluster.v1.TakeoverFailureReason
-	10, // 5: fluxmq.cluster.v1.SessionState.inflight_messages:type_name -> fluxmq.cluster.v1.InflightMessage
-	11, // 6: fluxmq.cluster.v1.SessionState.queued_messages:type_name -> fluxmq.cluster.v1.QueuedMessage
-	12, // 7: fluxmq.cluster.v1.SessionState.subscriptions:type_name -> fluxmq.cluster.v1.Subscription
-	13, // 8: fluxmq.cluster.v1.SessionState.will:type_name -> fluxmq.cluster.v1.WillMessage
-	48, // 9: fluxmq.cluster.v1.WillMessage.properties:type_name -> fluxmq.cluster.v1.WillMessage.PropertiesEntry
-	16, // 10: fluxmq.cluster.v1.FetchRetainedResponse.message:type_name -> fluxmq.cluster.v1.RetainedMessage
-	13, // 11: fluxmq.cluster.v1.FetchWillResponse.message:type_name -> fluxmq.cluster.v1.WillMessage
-	21, // 12: fluxmq.cluster.v1.RouteQueueBatchRequest.messages:type_name -> fluxmq.cluster.v1.RouteQueueMessageRequest
-	24, // 13: fluxmq.cluster.v1.RouteQueueBatchResponse.failures:type_name -> fluxmq.cluster.v1.RouteQueueBatchError
-	27, // 14: fluxmq.cluster.v1.ForwardGroupOpRequest.operation:type_name -> fluxmq.cluster.v1.GroupOperation
-	49, // 15: fluxmq.cluster.v1.GroupOperation.timestamp:type_name -> google.protobuf.Timestamp
-	28, // 16: fluxmq.cluster.v1.GroupOperation.create_group:type_name -> fluxmq.cluster.v1.CreateGroupOp
-	29, // 17: fluxmq.cluster.v1.GroupOperation.update_group:type_name -> fluxmq.cluster.v1.UpdateGroupOp
-	30, // 18: fluxmq.cluster.v1.GroupOperation.delete_group:type_name -> fluxmq.cluster.v1.DeleteGroupOp
-	31, // 19: fluxmq.cluster.v1.GroupOperation.update_cursor:type_name -> fluxmq.cluster.v1.UpdateCursorOp
-	32, // 20: fluxmq.cluster.v1.GroupOperation.update_committed:type_name -> fluxmq.cluster.v1.UpdateCommittedOp
-	33, // 21: fluxmq.cluster.v1.GroupOperation.add_pending:type_name -> fluxmq.cluster.v1.AddPendingOp
-	34, // 22: fluxmq.cluster.v1.GroupOperation.remove_pending:type_name -> fluxmq.cluster.v1.RemovePendingOp
-	35, // 23: fluxmq.cluster.v1.GroupOperation.transfer_pending:type_name -> fluxmq.cluster.v1.TransferPendingOp
-	36, // 24: fluxmq.cluster.v1.GroupOperation.register_consumer:type_name -> fluxmq.cluster.v1.RegisterConsumerOp
-	37, // 25: fluxmq.cluster.v1.GroupOperation.unregister_consumer:type_name -> fluxmq.cluster.v1.UnregisterConsumerOp
-	38, // 26: fluxmq.cluster.v1.GroupOperation.requeue_pending:type_name -> fluxmq.cluster.v1.RequeuePendingOp
-	39, // 27: fluxmq.cluster.v1.CreateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
-	39, // 28: fluxmq.cluster.v1.UpdateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
-	41, // 29: fluxmq.cluster.v1.AddPendingOp.entry:type_name -> fluxmq.cluster.v1.PendingEntryState
-	42, // 30: fluxmq.cluster.v1.RegisterConsumerOp.consumer:type_name -> fluxmq.cluster.v1.ConsumerState
-	40, // 31: fluxmq.cluster.v1.ConsumerGroupState.cursor:type_name -> fluxmq.cluster.v1.QueueCursorState
-	41, // 32: fluxmq.cluster.v1.ConsumerGroupState.pending:type_name -> fluxmq.cluster.v1.PendingEntryState
-	42, // 33: fluxmq.cluster.v1.ConsumerGroupState.consumers:type_name -> fluxmq.cluster.v1.ConsumerState
-	49, // 34: fluxmq.cluster.v1.ConsumerGroupState.created_at:type_name -> google.protobuf.Timestamp
-	49, // 35: fluxmq.cluster.v1.ConsumerGroupState.updated_at:type_name -> google.protobuf.Timestamp
-	49, // 36: fluxmq.cluster.v1.PendingEntryState.claimed_at:type_name -> google.protobuf.Timestamp
-	49, // 37: fluxmq.cluster.v1.ConsumerState.registered_at:type_name -> google.protobuf.Timestamp
-	49, // 38: fluxmq.cluster.v1.ConsumerState.last_heartbeat:type_name -> google.protobuf.Timestamp
-	44, // 39: fluxmq.cluster.v1.ForwardPublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.ForwardPublishRequest
-	46, // 40: fluxmq.cluster.v1.ForwardPublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.ForwardPublishBatchError
-	1,  // 41: fluxmq.cluster.v1.BrokerService.RoutePublish:input_type -> fluxmq.cluster.v1.PublishRequest
-	3,  // 42: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:input_type -> fluxmq.cluster.v1.PublishBatchRequest
-	6,  // 43: fluxmq.cluster.v1.BrokerService.TakeoverSession:input_type -> fluxmq.cluster.v1.TakeoverRequest
-	14, // 44: fluxmq.cluster.v1.BrokerService.FetchRetained:input_type -> fluxmq.cluster.v1.FetchRetainedRequest
-	17, // 45: fluxmq.cluster.v1.BrokerService.FetchWill:input_type -> fluxmq.cluster.v1.FetchWillRequest
-	19, // 46: fluxmq.cluster.v1.BrokerService.EnqueueRemote:input_type -> fluxmq.cluster.v1.EnqueueRemoteRequest
-	21, // 47: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:input_type -> fluxmq.cluster.v1.RouteQueueMessageRequest
-	23, // 48: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:input_type -> fluxmq.cluster.v1.RouteQueueBatchRequest
-	26, // 49: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:input_type -> fluxmq.cluster.v1.ForwardGroupOpRequest
-	45, // 50: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:input_type -> fluxmq.cluster.v1.ForwardPublishBatchRequest
-	2,  // 51: fluxmq.cluster.v1.BrokerService.RoutePublish:output_type -> fluxmq.cluster.v1.PublishResponse
-	5,  // 52: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:output_type -> fluxmq.cluster.v1.PublishBatchResponse
-	8,  // 53: fluxmq.cluster.v1.BrokerService.TakeoverSession:output_type -> fluxmq.cluster.v1.TakeoverResponse
-	15, // 54: fluxmq.cluster.v1.BrokerService.FetchRetained:output_type -> fluxmq.cluster.v1.FetchRetainedResponse
-	18, // 55: fluxmq.cluster.v1.BrokerService.FetchWill:output_type -> fluxmq.cluster.v1.FetchWillResponse
-	20, // 56: fluxmq.cluster.v1.BrokerService.EnqueueRemote:output_type -> fluxmq.cluster.v1.EnqueueRemoteResponse
-	22, // 57: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:output_type -> fluxmq.cluster.v1.RouteQueueMessageResponse
-	25, // 58: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:output_type -> fluxmq.cluster.v1.RouteQueueBatchResponse
-	43, // 59: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:output_type -> fluxmq.cluster.v1.ForwardGroupOpResponse
-	47, // 60: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:output_type -> fluxmq.cluster.v1.ForwardPublishBatchResponse
-	51, // [51:61] is the sub-list for method output_type
-	41, // [41:51] is the sub-list for method input_type
-	41, // [41:41] is the sub-list for extension type_name
-	41, // [41:41] is the sub-list for extension extendee
-	0,  // [0:41] is the sub-list for field type_name
+	11, // 5: fluxmq.cluster.v1.SessionState.inflight_messages:type_name -> fluxmq.cluster.v1.InflightMessage
+	12, // 6: fluxmq.cluster.v1.SessionState.queued_messages:type_name -> fluxmq.cluster.v1.QueuedMessage
+	13, // 7: fluxmq.cluster.v1.SessionState.subscriptions:type_name -> fluxmq.cluster.v1.Subscription
+	14, // 8: fluxmq.cluster.v1.SessionState.will:type_name -> fluxmq.cluster.v1.WillMessage
+	51, // 9: fluxmq.cluster.v1.WillMessage.properties:type_name -> fluxmq.cluster.v1.WillMessage.PropertiesEntry
+	17, // 10: fluxmq.cluster.v1.FetchRetainedResponse.message:type_name -> fluxmq.cluster.v1.RetainedMessage
+	14, // 11: fluxmq.cluster.v1.FetchWillResponse.message:type_name -> fluxmq.cluster.v1.WillMessage
+	22, // 12: fluxmq.cluster.v1.RouteQueueBatchRequest.messages:type_name -> fluxmq.cluster.v1.RouteQueueMessageRequest
+	25, // 13: fluxmq.cluster.v1.RouteQueueBatchResponse.failures:type_name -> fluxmq.cluster.v1.RouteQueueBatchError
+	1,  // 14: fluxmq.cluster.v1.SettleQueueMessageRequest.settlement:type_name -> fluxmq.cluster.v1.QueueSettlement
+	30, // 15: fluxmq.cluster.v1.ForwardGroupOpRequest.operation:type_name -> fluxmq.cluster.v1.GroupOperation
+	52, // 16: fluxmq.cluster.v1.GroupOperation.timestamp:type_name -> google.protobuf.Timestamp
+	31, // 17: fluxmq.cluster.v1.GroupOperation.create_group:type_name -> fluxmq.cluster.v1.CreateGroupOp
+	32, // 18: fluxmq.cluster.v1.GroupOperation.update_group:type_name -> fluxmq.cluster.v1.UpdateGroupOp
+	33, // 19: fluxmq.cluster.v1.GroupOperation.delete_group:type_name -> fluxmq.cluster.v1.DeleteGroupOp
+	34, // 20: fluxmq.cluster.v1.GroupOperation.update_cursor:type_name -> fluxmq.cluster.v1.UpdateCursorOp
+	35, // 21: fluxmq.cluster.v1.GroupOperation.update_committed:type_name -> fluxmq.cluster.v1.UpdateCommittedOp
+	36, // 22: fluxmq.cluster.v1.GroupOperation.add_pending:type_name -> fluxmq.cluster.v1.AddPendingOp
+	37, // 23: fluxmq.cluster.v1.GroupOperation.remove_pending:type_name -> fluxmq.cluster.v1.RemovePendingOp
+	38, // 24: fluxmq.cluster.v1.GroupOperation.transfer_pending:type_name -> fluxmq.cluster.v1.TransferPendingOp
+	39, // 25: fluxmq.cluster.v1.GroupOperation.register_consumer:type_name -> fluxmq.cluster.v1.RegisterConsumerOp
+	40, // 26: fluxmq.cluster.v1.GroupOperation.unregister_consumer:type_name -> fluxmq.cluster.v1.UnregisterConsumerOp
+	41, // 27: fluxmq.cluster.v1.GroupOperation.requeue_pending:type_name -> fluxmq.cluster.v1.RequeuePendingOp
+	42, // 28: fluxmq.cluster.v1.CreateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
+	42, // 29: fluxmq.cluster.v1.UpdateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
+	44, // 30: fluxmq.cluster.v1.AddPendingOp.entry:type_name -> fluxmq.cluster.v1.PendingEntryState
+	45, // 31: fluxmq.cluster.v1.RegisterConsumerOp.consumer:type_name -> fluxmq.cluster.v1.ConsumerState
+	43, // 32: fluxmq.cluster.v1.ConsumerGroupState.cursor:type_name -> fluxmq.cluster.v1.QueueCursorState
+	44, // 33: fluxmq.cluster.v1.ConsumerGroupState.pending:type_name -> fluxmq.cluster.v1.PendingEntryState
+	45, // 34: fluxmq.cluster.v1.ConsumerGroupState.consumers:type_name -> fluxmq.cluster.v1.ConsumerState
+	52, // 35: fluxmq.cluster.v1.ConsumerGroupState.created_at:type_name -> google.protobuf.Timestamp
+	52, // 36: fluxmq.cluster.v1.ConsumerGroupState.updated_at:type_name -> google.protobuf.Timestamp
+	52, // 37: fluxmq.cluster.v1.PendingEntryState.claimed_at:type_name -> google.protobuf.Timestamp
+	52, // 38: fluxmq.cluster.v1.ConsumerState.registered_at:type_name -> google.protobuf.Timestamp
+	52, // 39: fluxmq.cluster.v1.ConsumerState.last_heartbeat:type_name -> google.protobuf.Timestamp
+	47, // 40: fluxmq.cluster.v1.ForwardPublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.ForwardPublishRequest
+	49, // 41: fluxmq.cluster.v1.ForwardPublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.ForwardPublishBatchError
+	2,  // 42: fluxmq.cluster.v1.BrokerService.RoutePublish:input_type -> fluxmq.cluster.v1.PublishRequest
+	4,  // 43: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:input_type -> fluxmq.cluster.v1.PublishBatchRequest
+	7,  // 44: fluxmq.cluster.v1.BrokerService.TakeoverSession:input_type -> fluxmq.cluster.v1.TakeoverRequest
+	15, // 45: fluxmq.cluster.v1.BrokerService.FetchRetained:input_type -> fluxmq.cluster.v1.FetchRetainedRequest
+	18, // 46: fluxmq.cluster.v1.BrokerService.FetchWill:input_type -> fluxmq.cluster.v1.FetchWillRequest
+	20, // 47: fluxmq.cluster.v1.BrokerService.EnqueueRemote:input_type -> fluxmq.cluster.v1.EnqueueRemoteRequest
+	22, // 48: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:input_type -> fluxmq.cluster.v1.RouteQueueMessageRequest
+	24, // 49: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:input_type -> fluxmq.cluster.v1.RouteQueueBatchRequest
+	29, // 50: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:input_type -> fluxmq.cluster.v1.ForwardGroupOpRequest
+	27, // 51: fluxmq.cluster.v1.BrokerService.SettleQueueMessage:input_type -> fluxmq.cluster.v1.SettleQueueMessageRequest
+	48, // 52: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:input_type -> fluxmq.cluster.v1.ForwardPublishBatchRequest
+	3,  // 53: fluxmq.cluster.v1.BrokerService.RoutePublish:output_type -> fluxmq.cluster.v1.PublishResponse
+	6,  // 54: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:output_type -> fluxmq.cluster.v1.PublishBatchResponse
+	9,  // 55: fluxmq.cluster.v1.BrokerService.TakeoverSession:output_type -> fluxmq.cluster.v1.TakeoverResponse
+	16, // 56: fluxmq.cluster.v1.BrokerService.FetchRetained:output_type -> fluxmq.cluster.v1.FetchRetainedResponse
+	19, // 57: fluxmq.cluster.v1.BrokerService.FetchWill:output_type -> fluxmq.cluster.v1.FetchWillResponse
+	21, // 58: fluxmq.cluster.v1.BrokerService.EnqueueRemote:output_type -> fluxmq.cluster.v1.EnqueueRemoteResponse
+	23, // 59: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:output_type -> fluxmq.cluster.v1.RouteQueueMessageResponse
+	26, // 60: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:output_type -> fluxmq.cluster.v1.RouteQueueBatchResponse
+	46, // 61: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:output_type -> fluxmq.cluster.v1.ForwardGroupOpResponse
+	28, // 62: fluxmq.cluster.v1.BrokerService.SettleQueueMessage:output_type -> fluxmq.cluster.v1.SettleQueueMessageResponse
+	50, // 63: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:output_type -> fluxmq.cluster.v1.ForwardPublishBatchResponse
+	53, // [53:64] is the sub-list for method output_type
+	42, // [42:53] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_cluster_v1_broker_proto_init() }
@@ -3488,7 +3694,7 @@ func file_cluster_v1_broker_proto_init() {
 	if File_cluster_v1_broker_proto != nil {
 		return
 	}
-	file_cluster_v1_broker_proto_msgTypes[26].OneofWrappers = []any{
+	file_cluster_v1_broker_proto_msgTypes[28].OneofWrappers = []any{
 		(*GroupOperation_CreateGroup)(nil),
 		(*GroupOperation_UpdateGroup)(nil),
 		(*GroupOperation_DeleteGroup)(nil),
@@ -3506,8 +3712,8 @@ func file_cluster_v1_broker_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cluster_v1_broker_proto_rawDesc), len(file_cluster_v1_broker_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   48,
+			NumEnums:      2,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

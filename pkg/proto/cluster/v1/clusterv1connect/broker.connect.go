@@ -62,6 +62,9 @@ const (
 	// BrokerServiceForwardGroupOpProcedure is the fully-qualified name of the BrokerService's
 	// ForwardGroupOp RPC.
 	BrokerServiceForwardGroupOpProcedure = "/fluxmq.cluster.v1.BrokerService/ForwardGroupOp"
+	// BrokerServiceSettleQueueMessageProcedure is the fully-qualified name of the BrokerService's
+	// SettleQueueMessage RPC.
+	BrokerServiceSettleQueueMessageProcedure = "/fluxmq.cluster.v1.BrokerService/SettleQueueMessage"
 	// BrokerServiceForwardPublishBatchProcedure is the fully-qualified name of the BrokerService's
 	// ForwardPublishBatch RPC.
 	BrokerServiceForwardPublishBatchProcedure = "/fluxmq.cluster.v1.BrokerService/ForwardPublishBatch"
@@ -89,6 +92,9 @@ type BrokerServiceClient interface {
 	// Raft leader for the queue's replication group. The leader applies the
 	// operation through its coordinator so it goes through Raft consensus.
 	ForwardGroupOp(context.Context, *connect.Request[v1.ForwardGroupOpRequest]) (*connect.Response[v1.ForwardGroupOpResponse], error)
+	// SettleQueueMessage settles a queue message on the node that stores it, for
+	// a consumer that is connected to another node.
+	SettleQueueMessage(context.Context, *connect.Request[v1.SettleQueueMessageRequest]) (*connect.Response[v1.SettleQueueMessageResponse], error)
 	// ForwardPublishBatch forwards messages to a node for local fan-out.
 	// The receiving node matches its own local subscriptions and delivers.
 	// This replaces per-subscriber routing with per-node routing.
@@ -160,6 +166,12 @@ func NewBrokerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(brokerServiceMethods.ByName("ForwardGroupOp")),
 			connect.WithClientOptions(opts...),
 		),
+		settleQueueMessage: connect.NewClient[v1.SettleQueueMessageRequest, v1.SettleQueueMessageResponse](
+			httpClient,
+			baseURL+BrokerServiceSettleQueueMessageProcedure,
+			connect.WithSchema(brokerServiceMethods.ByName("SettleQueueMessage")),
+			connect.WithClientOptions(opts...),
+		),
 		forwardPublishBatch: connect.NewClient[v1.ForwardPublishBatchRequest, v1.ForwardPublishBatchResponse](
 			httpClient,
 			baseURL+BrokerServiceForwardPublishBatchProcedure,
@@ -180,6 +192,7 @@ type brokerServiceClient struct {
 	routeQueueMessage   *connect.Client[v1.RouteQueueMessageRequest, v1.RouteQueueMessageResponse]
 	routeQueueBatch     *connect.Client[v1.RouteQueueBatchRequest, v1.RouteQueueBatchResponse]
 	forwardGroupOp      *connect.Client[v1.ForwardGroupOpRequest, v1.ForwardGroupOpResponse]
+	settleQueueMessage  *connect.Client[v1.SettleQueueMessageRequest, v1.SettleQueueMessageResponse]
 	forwardPublishBatch *connect.Client[v1.ForwardPublishBatchRequest, v1.ForwardPublishBatchResponse]
 }
 
@@ -228,6 +241,11 @@ func (c *brokerServiceClient) ForwardGroupOp(ctx context.Context, req *connect.R
 	return c.forwardGroupOp.CallUnary(ctx, req)
 }
 
+// SettleQueueMessage calls fluxmq.cluster.v1.BrokerService.SettleQueueMessage.
+func (c *brokerServiceClient) SettleQueueMessage(ctx context.Context, req *connect.Request[v1.SettleQueueMessageRequest]) (*connect.Response[v1.SettleQueueMessageResponse], error) {
+	return c.settleQueueMessage.CallUnary(ctx, req)
+}
+
 // ForwardPublishBatch calls fluxmq.cluster.v1.BrokerService.ForwardPublishBatch.
 func (c *brokerServiceClient) ForwardPublishBatch(ctx context.Context, req *connect.Request[v1.ForwardPublishBatchRequest]) (*connect.Response[v1.ForwardPublishBatchResponse], error) {
 	return c.forwardPublishBatch.CallUnary(ctx, req)
@@ -255,6 +273,9 @@ type BrokerServiceHandler interface {
 	// Raft leader for the queue's replication group. The leader applies the
 	// operation through its coordinator so it goes through Raft consensus.
 	ForwardGroupOp(context.Context, *connect.Request[v1.ForwardGroupOpRequest]) (*connect.Response[v1.ForwardGroupOpResponse], error)
+	// SettleQueueMessage settles a queue message on the node that stores it, for
+	// a consumer that is connected to another node.
+	SettleQueueMessage(context.Context, *connect.Request[v1.SettleQueueMessageRequest]) (*connect.Response[v1.SettleQueueMessageResponse], error)
 	// ForwardPublishBatch forwards messages to a node for local fan-out.
 	// The receiving node matches its own local subscriptions and delivers.
 	// This replaces per-subscriber routing with per-node routing.
@@ -322,6 +343,12 @@ func NewBrokerServiceHandler(svc BrokerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(brokerServiceMethods.ByName("ForwardGroupOp")),
 		connect.WithHandlerOptions(opts...),
 	)
+	brokerServiceSettleQueueMessageHandler := connect.NewUnaryHandler(
+		BrokerServiceSettleQueueMessageProcedure,
+		svc.SettleQueueMessage,
+		connect.WithSchema(brokerServiceMethods.ByName("SettleQueueMessage")),
+		connect.WithHandlerOptions(opts...),
+	)
 	brokerServiceForwardPublishBatchHandler := connect.NewUnaryHandler(
 		BrokerServiceForwardPublishBatchProcedure,
 		svc.ForwardPublishBatch,
@@ -348,6 +375,8 @@ func NewBrokerServiceHandler(svc BrokerServiceHandler, opts ...connect.HandlerOp
 			brokerServiceRouteQueueBatchHandler.ServeHTTP(w, r)
 		case BrokerServiceForwardGroupOpProcedure:
 			brokerServiceForwardGroupOpHandler.ServeHTTP(w, r)
+		case BrokerServiceSettleQueueMessageProcedure:
+			brokerServiceSettleQueueMessageHandler.ServeHTTP(w, r)
 		case BrokerServiceForwardPublishBatchProcedure:
 			brokerServiceForwardPublishBatchHandler.ServeHTTP(w, r)
 		default:
@@ -393,6 +422,10 @@ func (UnimplementedBrokerServiceHandler) RouteQueueBatch(context.Context, *conne
 
 func (UnimplementedBrokerServiceHandler) ForwardGroupOp(context.Context, *connect.Request[v1.ForwardGroupOpRequest]) (*connect.Response[v1.ForwardGroupOpResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fluxmq.cluster.v1.BrokerService.ForwardGroupOp is not implemented"))
+}
+
+func (UnimplementedBrokerServiceHandler) SettleQueueMessage(context.Context, *connect.Request[v1.SettleQueueMessageRequest]) (*connect.Response[v1.SettleQueueMessageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fluxmq.cluster.v1.BrokerService.SettleQueueMessage is not implemented"))
 }
 
 func (UnimplementedBrokerServiceHandler) ForwardPublishBatch(context.Context, *connect.Request[v1.ForwardPublishBatchRequest]) (*connect.Response[v1.ForwardPublishBatchResponse], error) {

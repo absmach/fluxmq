@@ -124,6 +124,10 @@ func (c *testCluster) ForwardQueuePublish(_ context.Context, _ string, _ *messag
 func (c *testCluster) ForwardGroupOp(_ context.Context, _, _ string, _ *clusterv1.GroupOperation) error {
 	return nil
 }
+
+func (c *testCluster) SettleQueueMessage(_ context.Context, _ string, _ *clusterv1.SettleQueueMessageRequest) error {
+	return nil
+}
 func (c *testCluster) IsLeader(_ context.Context) bool       { return true }
 func (c *testCluster) WaitForLeader(_ context.Context) error { return nil }
 func (c *testCluster) Start() error                          { return nil }

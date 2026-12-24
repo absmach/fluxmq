@@ -58,6 +58,10 @@ func (peerSink) HandleForwardedGroupOp(context.Context, string, *clusterv1.Group
 	return nil
 }
 
+func (peerSink) HandleQueueSettlement(context.Context, *clusterv1.SettleQueueMessageRequest) error {
+	return nil
+}
+
 func (peerSink) ForwardPublish(_ context.Context, msg *message.Envelope) error {
 	message.Release(msg)
 	return nil
@@ -96,6 +100,7 @@ var peerRequests = []peerRequest{
 	servePeer((*Transport).RouteQueueBatch),
 	servePeer((*Transport).ForwardGroupOp),
 	servePeer((*Transport).ForwardPublishBatch),
+	servePeer((*Transport).SettleQueueMessage),
 }
 
 // FuzzPeerRequests serves every inbound peer RPC with whatever a faulty or
@@ -122,6 +127,7 @@ func FuzzPeerRequests(f *testing.F) {
 		&clusterv1.RouteQueueBatchRequest{Messages: []*clusterv1.RouteQueueMessageRequest{{ClientId: "c1", QueueName: peerFuzzQueue, Envelope: envelope}, nil}},
 		&clusterv1.ForwardGroupOpRequest{QueueName: peerFuzzQueue},
 		&clusterv1.ForwardPublishBatchRequest{Messages: []*clusterv1.ForwardPublishRequest{{Envelope: envelope}, nil, {Envelope: envelope[:len(envelope)/2]}}},
+		&clusterv1.SettleQueueMessageRequest{QueueName: peerFuzzQueue, GroupId: "g", Settlement: clusterv1.QueueSettlement_QUEUE_SETTLEMENT_ACK},
 	}
 	for kind, seed := range seeds {
 		data, err := proto.Marshal(seed)

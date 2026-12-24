@@ -1896,6 +1896,10 @@ func (c *mockCluster) RegisterQueueConsumer(ctx context.Context, info *cluster.Q
 	c.registeredMu.Lock()
 	defer c.registeredMu.Unlock()
 	c.registered = append(c.registered, info)
+
+	c.queueConsumersMu.Lock()
+	defer c.queueConsumersMu.Unlock()
+	c.queueConsumers = append(c.queueConsumers, info)
 	return nil
 }
 
@@ -1954,6 +1958,10 @@ func (c *mockCluster) ForwardQueuePublish(ctx context.Context, nodeID string, ms
 }
 
 func (c *mockCluster) ForwardGroupOp(ctx context.Context, nodeID, queueName string, op *clusterv1.GroupOperation) error {
+	return nil
+}
+
+func (c *mockCluster) SettleQueueMessage(_ context.Context, _ string, _ *clusterv1.SettleQueueMessageRequest) error {
 	return nil
 }
 
@@ -2312,17 +2320,14 @@ func TestRemoteRoutingIncludesAckMetadata(t *testing.T) {
 	if msg.message == nil {
 		t.Fatal("expected routed queue message payload")
 	}
-	if got := msg.message.BrokerMeta.Queue.DeliveryID(); got != "tasks:0" {
-		t.Fatalf("expected delivery handle tasks:0, got %q", got)
-	}
 	if got := msg.message.BrokerMeta.Queue.GroupID; got != testGroupWorkers { //nolint:goconst // test value
 		t.Fatalf("expected group-id workers, got %q", got)
 	}
 	if got := msg.message.BrokerMeta.Queue.Name; got != "tasks" {
 		t.Fatalf("expected queue tasks, got %q", got)
 	}
-	if got := msg.message.BrokerMeta.Queue.Offset; got != 0 {
-		t.Fatalf("expected sequence 0, got %d", got)
+	if got, want := msg.message.BrokerMeta.Queue.Offset, originOffset(node1, 0); got != want {
+		t.Fatalf("expected the offset to name node-1, got %d instead of %d", got, want)
 	}
 	if got, _ := msg.message.PublisherMeta.Properties.Get("custom"); got != testCustomValue {
 		t.Fatalf("expected user property custom=value, got %q", got)

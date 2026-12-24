@@ -30,6 +30,11 @@ type mockBrokerClient struct {
 	routeQueueBatchFn     func(context.Context, *connect.Request[clusterv1.RouteQueueBatchRequest]) (*connect.Response[clusterv1.RouteQueueBatchResponse], error)
 	routePublishFn        func(context.Context, *connect.Request[clusterv1.PublishRequest]) (*connect.Response[clusterv1.PublishResponse], error)
 	routeQueueMessageFn   func(context.Context, *connect.Request[clusterv1.RouteQueueMessageRequest]) (*connect.Response[clusterv1.RouteQueueMessageResponse], error)
+	settleQueueMessageFn  func(context.Context, *connect.Request[clusterv1.SettleQueueMessageRequest]) (*connect.Response[clusterv1.SettleQueueMessageResponse], error)
+}
+
+func (m *mockBrokerClient) SettleQueueMessage(ctx context.Context, req *connect.Request[clusterv1.SettleQueueMessageRequest]) (*connect.Response[clusterv1.SettleQueueMessageResponse], error) {
+	return m.settleQueueMessageFn(ctx, req)
 }
 
 func (m *mockBrokerClient) RouteQueueMessage(ctx context.Context, req *connect.Request[clusterv1.RouteQueueMessageRequest]) (*connect.Response[clusterv1.RouteQueueMessageResponse], error) {

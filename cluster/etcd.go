@@ -2704,6 +2704,14 @@ func (c *EtcdCluster) ForwardQueuePublish(
 	return c.transport.SendEnqueueRemote(ctx, nodeID, "", msg, targetQueues, true, forwardToLeader)
 }
 
+// SettleQueueMessage settles a queue message on the node that stores it.
+func (c *EtcdCluster) SettleQueueMessage(ctx context.Context, nodeID string, settlement *clusterv1.SettleQueueMessageRequest) error {
+	if c.transport == nil {
+		return ErrTransportNotConfigured
+	}
+	return c.transport.SendSettleQueueMessage(ctx, nodeID, settlement)
+}
+
 // ForwardGroupOp forwards a consumer group operation to a remote node.
 func (c *EtcdCluster) ForwardGroupOp(ctx context.Context, nodeID, queueName string, op *clusterv1.GroupOperation) error {
 	if c.transport == nil {

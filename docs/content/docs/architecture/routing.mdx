@@ -92,6 +92,8 @@ Queue deliveries include metadata that makes acknowledgments protocol-agnostic:
 - `queue` (the queue name)
 - `offset` (the sequence number)
 
+In a cluster, the `offset` of a message that another node stores also identifies that node, so it is a large number. Return it unchanged.
+
 To acknowledge a delivery over MQTT v5, publish to the delivery topic plus one of:
 
 - `/$ack` to confirm processing
