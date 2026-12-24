@@ -135,13 +135,14 @@ func (h *WillStore) loadMetadataCache() error {
 		fresh[clientID] = &metadata
 	}
 
+	loaded := len(fresh) // the map is shared once it is installed
 	h.metadataCacheMu.Lock()
 	h.metadataCache = fresh
 	h.dataRev = dataResp.Header.Revision
 	h.indexRev = indexResp.Header.Revision
 	h.metadataCacheMu.Unlock()
 
-	h.logger.Info("loaded will metadata into cache", slog.Int("count", len(fresh)))
+	h.logger.Info("loaded will metadata into cache", slog.Int("count", loaded))
 	return nil
 }
 
