@@ -201,6 +201,7 @@ func ClassifyError(err error) Failure {
 		errors.Is(err, ErrQueueNotReserved),
 		errors.Is(err, ErrQueueNotProtected),
 		errors.Is(err, ErrProtectedQueueMutation),
+		errors.Is(err, ErrQueueIsStream),
 		errors.Is(err, ErrProtectedQueueContractDrift),
 		errors.Is(err, ErrConfiguredQueueDeletion),
 		errors.Is(err, ErrDLQDisabled),

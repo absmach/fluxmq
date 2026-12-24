@@ -71,13 +71,19 @@ func newLiveBroker(t *testing.T) *liveBroker {
 	return &liveBroker{Broker: b, queues: queues, store: store, addr: listener.Addr().String()}
 }
 
-// channel opens a connection as user and returns a channel on it.
-func (l *liveBroker) channel(t *testing.T, user string) *amqp091.Channel {
+// connect opens a connection as user.
+func (l *liveBroker) connect(t *testing.T, user string) *amqp091.Connection {
 	t.Helper()
 	conn, err := amqp091.Dial("amqp://" + user + ":secret@" + l.addr + "/")
 	require.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
-	ch, err := conn.Channel()
+	return conn
+}
+
+// channel opens a connection as user and returns a channel on it.
+func (l *liveBroker) channel(t *testing.T, user string) *amqp091.Channel {
+	t.Helper()
+	ch, err := l.connect(t, user).Channel()
 	require.NoError(t, err)
 	return ch
 }

@@ -58,3 +58,32 @@ func MQTTTopicToAMQP(topic string) string {
 	}
 	return strings.ReplaceAll(topic, "/", ".")
 }
+
+// AMQPTopicMatch reports whether an AMQP topic binding key admits a routing
+// key. Words are separated by '.'; '*' stands for one word and '#', which may
+// be anywhere in the key, for any number of them.
+func AMQPTopicMatch(bindingKey, routingKey string) bool {
+	pattern, words := strings.Split(bindingKey, "."), strings.Split(routingKey, ".")
+	p, w := 0, 0
+	// The last '#' passed, and the first word after what it stands for so far.
+	hash, resume := -1, 0
+	for w < len(words) {
+		switch {
+		case p < len(pattern) && pattern[p] == "#":
+			hash, resume = p, w
+			p++
+		case p < len(pattern) && (pattern[p] == "*" || pattern[p] == words[w]):
+			p++
+			w++
+		case hash >= 0:
+			resume++
+			p, w = hash+1, resume
+		default:
+			return false
+		}
+	}
+	for p < len(pattern) && pattern[p] == "#" {
+		p++
+	}
+	return p == len(pattern)
+}
