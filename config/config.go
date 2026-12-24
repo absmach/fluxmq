@@ -1207,7 +1207,7 @@ func Default() *Config {
 			},
 			HealthAddr:      defaultHealthAddr,
 			HealthEnabled:   true,
-			AdminAPIAddr:    ":8082",
+			AdminAPIAddr:    "127.0.0.1:8082",
 			MetricsAddr:     "localhost:4317",
 			MetricsEnabled:  false,
 			ShutdownTimeout: 30 * time.Second,
