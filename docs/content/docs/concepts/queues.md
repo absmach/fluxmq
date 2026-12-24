@@ -48,6 +48,7 @@ Durable queues are persistent work queues optimized for task processing:
 - Unacknowledged messages are tracked in a **Pending Entry List (PEL)** with visibility timeouts
 - **Work stealing** rebalances pending work from slow consumers to idle ones
 - Retention is driven by acknowledgment state — once all groups have acked past an offset, the log can be truncated
+- A queue that no group has consumed yet keeps its messages until they expire (`limits.message_ttl`) or exceed a configured `retention`
 
 Use durable queues when every message must be processed at least once, failures must be retried, and message loss is not acceptable.
 
@@ -63,7 +64,7 @@ Stream queues are persistent append-only logs optimized for event streaming:
 - **Nack** is a no-op — replay is done by seeking the cursor, not by redelivering individual messages
 - Multiple independent consumer groups can read the same stream at different positions
 - Consumers can seek to any offset or timestamp to replay history
-- Retention is policy-based (time, size, message count) — independent of consumer progress
+- Retention is policy-based (time, size, message count) — independent of consumer progress. Without a `retention` policy, messages are kept until they expire (`limits.message_ttl`)
 
 Use stream queues for event sourcing, audit logs, change data capture, analytics pipelines, and any scenario where you need replay, backfill, or multiple independent readers over the same data.
 
