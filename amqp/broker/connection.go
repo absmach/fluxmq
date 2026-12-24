@@ -41,8 +41,12 @@ const (
 	// clusterOpTimeout prevents a slow/partitioned peer from blocking setup or shutdown.
 	clusterOpTimeout       = 5 * time.Second
 	disconnectWriteTimeout = time.Second
-	saslMechanismPlain     = "PLAIN"
-	saslMechanismAMQPlain  = "AMQPLAIN"
+
+	// defaultWriteTimeout bounds one write to a client, like the default of the
+	// MQTT listeners.
+	defaultWriteTimeout   = 60 * time.Second
+	saslMechanismPlain    = "PLAIN"
+	saslMechanismAMQPlain = "AMQPLAIN"
 )
 
 // Connection represents a single AMQP 0.9.1 client connection.
@@ -75,7 +79,9 @@ type Connection struct {
 	queueRegistrations   map[queueRegistration]int
 	queueRegistrationsMu sync.Mutex
 
-	writeMu   sync.Mutex
+	writeMu      sync.Mutex
+	writeTimeout time.Duration
+
 	closed    atomic.Bool
 	closeCh   chan struct{}
 	closeOnce sync.Once
@@ -100,7 +106,7 @@ func newConnection(ctx context.Context, b *Broker, netConn net.Conn, policy *Con
 		broker:             b,
 		conn:               netConn,
 		reader:             bufio.NewReaderSize(netConn, 65536),
-		writer:             bufio.NewWriterSize(netConn, 65536),
+		writeTimeout:       defaultWriteTimeout,
 		ctx:                connCtx,
 		cancel:             cancel,
 		policy:             policy,
@@ -112,6 +118,7 @@ func newConnection(ctx context.Context, b *Broker, netConn net.Conn, policy *Con
 		closeCh:            make(chan struct{}),
 		logger:             b.logger,
 	}
+	c.writer = bufio.NewWriterSize(deadlineWriter{c}, 65536)
 	c.connID = b.nextConnectionID(netConn.RemoteAddr())
 	if policy.usesLocalPrincipalAuth() {
 		if tlsConn, ok := netConn.(*tls.Conn); ok {
@@ -119,6 +126,23 @@ func newConnection(ctx context.Context, b *Broker, netConn net.Conn, policy *Con
 		}
 	}
 	return c
+}
+
+// deadlineWriter limits how long a client that does not read can block the
+// broker. A write that fails may have sent part of a frame, so it also closes
+// the connection.
+type deadlineWriter struct{ c *Connection }
+
+func (w deadlineWriter) Write(p []byte) (int, error) {
+	err := w.c.conn.SetWriteDeadline(time.Now().Add(w.c.writeTimeout))
+	n := 0
+	if err == nil {
+		n, err = w.c.conn.Write(p)
+	}
+	if err != nil {
+		_ = w.c.conn.Close()
+	}
+	return n, err
 }
 
 func (c *Connection) retainQueueRegistration(cons *consumer) {
@@ -285,7 +309,9 @@ func (c *Connection) disconnect(code uint16, reason string) {
 	if c.closed.Load() {
 		return
 	}
-	_ = c.conn.SetWriteDeadline(time.Now().Add(disconnectWriteTimeout))
+	// Closing also ends a write that another goroutine is blocked in.
+	forced := time.AfterFunc(disconnectWriteTimeout, func() { _ = c.conn.Close() })
+	defer forced.Stop()
 	_ = c.sendConnectionClose(code, reason, codec.ClassConnection, codec.MethodConnectionClose)
 	c.close()
 	_ = c.conn.Close()
