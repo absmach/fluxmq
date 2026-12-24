@@ -69,8 +69,10 @@ Local cluster configs use dedicated listeners on each node:
 The transport batches outbound messages per remote node. Relevant knobs:
 
 - `route_batch_max_size` (default `256`): flush threshold in messages.
-- `route_batch_max_delay` (default `5ms`): max wait before flushing a partial batch.
-- `route_batch_flush_workers` (default `4`): concurrent flush goroutines per remote node. Increase for high-latency links; set to `1` for strict ordering.
+- `route_batch_flush_workers` (default `1`): batches that may be in flight to one remote node. `1` keeps messages in order. Increase for high-latency links if QoS 0 messages may arrive out of order.
+- `route_batch_max_delay` (default `5ms`): with more than one flush worker, how long a partial batch waits behind a running flush before it is sent alongside it.
+
+A message to a node with no flush running is sent at once. Batches form from what arrives while one is.
 
 See the [configuration reference](/reference/configuration-reference#transport-batching) for details.
 

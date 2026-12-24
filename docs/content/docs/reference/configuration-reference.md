@@ -463,7 +463,7 @@ cluster:
     peers: {}
     route_batch_max_size: 256
     route_batch_max_delay: "5ms"
-    route_batch_flush_workers: 4
+    route_batch_flush_workers: 1
     route_publish_timeout: "15s"
     tls_enabled: false
     tls_cert_file: ""
@@ -524,8 +524,8 @@ cluster:
 | `bind_addr`                 | `0.0.0.0:7948` | Inter-node gRPC transport bind address.                       |
 | `peers`                     | `{}`           | Map of `node_id -> transport address`.                        |
 | `route_batch_max_size`      | `256`          | Flush batch after this many queued messages (`>= 0`).         |
-| `route_batch_max_delay`     | `5ms`          | Flush partial batch after this delay (`>= 0`).                |
-| `route_batch_flush_workers` | `4`            | Concurrent flush workers per remote node (`>= 0`).            |
+| `route_batch_max_delay`     | `5ms`          | With several flush workers, how long a partial batch waits behind a running flush (`>= 0`). |
+| `route_batch_flush_workers` | `1`            | Batches in flight per remote node (`>= 0`). More than `1` can reorder QoS 0 messages. |
 | `route_publish_timeout`     | `15s`          | Max time for cross-node publish operation (`0` uses default). |
 | `tls_enabled`               | `false`        | Enables mTLS/TLS for transport gRPC channel.                  |
 | `tls_cert_file`             | `""`           | Required when `tls_enabled=true`.                             |
@@ -577,8 +577,8 @@ The gRPC transport batches outbound messages per remote node before flushing the
 | Setting                     | Default | Description                                        |
 | --------------------------- | ------- | -------------------------------------------------- |
 | `route_batch_max_size`      | `256`   | Maximum number of messages collected before flush. |
-| `route_batch_max_delay`     | `5ms`   | Maximum wait before flushing partial batch.        |
-| `route_batch_flush_workers` | `4`     | Concurrent flush goroutines per remote node.       |
+| `route_batch_max_delay`     | `5ms`   | With several flush workers, maximum wait of a partial batch behind a running flush. |
+| `route_batch_flush_workers` | `1`     | Batches in flight per remote node. More than `1` can reorder QoS 0 messages. |
 | `route_publish_timeout`     | `15s`   | Maximum time for cross-cluster publish completion. |
 
 ### Raft Behavior (What The Knobs Mean)
