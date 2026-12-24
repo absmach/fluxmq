@@ -29,10 +29,12 @@ import (
 // that command.
 func (c *recordCore) appendResolved(ctx context.Context, queueName string, msg *message.Envelope, config types.QueueConfig) (AppendOutcome, error) {
 	queued := newQueuedRecord(msg, queueName, &config)
-	createdAt := queued.BrokerMeta.Queue.CreatedAt
+	// The append takes the record, which may be in use for another message by
+	// the time it returns.
+	topic, createdAt := queued.Topic, queued.BrokerMeta.Queue.CreatedAt
 
 	offset, err := c.appendConfiguredMessage(ctx, queueName, &config, queued)
-	if err := c.completeAppend(queueName, queued.Topic, offset, err); err != nil {
+	if err := c.completeAppend(queueName, topic, offset, err); err != nil {
 		return AppendOutcome{}, err
 	}
 
