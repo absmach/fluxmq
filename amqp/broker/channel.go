@@ -1913,16 +1913,51 @@ func (ch *Channel) deliverMessage(topic string, payload []byte, props map[string
 			continue
 		}
 
-		if ch.shouldQueueDelivery(cons) {
-			ch.enqueueDelivery(cons, topic, payload, props)
-			continue
-		}
-
-		if err := ch.sendDelivery(cons, topic, payload, props); err != nil {
-			ch.logDeliveryError("failed to deliver message", err)
+		if !ch.deliverTo(cons, topic, payload, props) {
 			return
 		}
 	}
+}
+
+// deliverTo sends a message to a consumer, or holds it back while the channel
+// is at its prefetch limit. It reports false if the write failed.
+func (ch *Channel) deliverTo(cons *consumer, topic string, payload []byte, props map[string]string) bool {
+	if ch.shouldQueueDelivery(cons) {
+		ch.enqueueDelivery(cons, topic, payload, props)
+		return true
+	}
+	if err := ch.sendDelivery(cons, topic, payload, props); err != nil {
+		ch.logDeliveryError("failed to deliver message", err)
+		return false
+	}
+	return true
+}
+
+// queueConsumer returns a consumer that the channel has in a group of a queue,
+// or nil. Among several it returns any, so that all of them get messages.
+func (ch *Channel) queueConsumer(queueName, groupID string) *consumer {
+	if ch.closed.Load() {
+		return nil
+	}
+	ch.consumersMu.RLock()
+	defer ch.consumersMu.RUnlock()
+	for _, cons := range ch.consumers {
+		if cons.queueName == queueName && corebroker.EffectiveConsumerGroupID(cons.groupID, cons.pattern) == groupID {
+			return cons
+		}
+	}
+	return nil
+}
+
+// deliveryLoad returns how many messages the channel has in hand: sent and not
+// settled, or held back by the prefetch limit.
+func (ch *Channel) deliveryLoad() int {
+	ch.unackedMu.Lock()
+	load := len(ch.unacked)
+	ch.unackedMu.Unlock()
+	ch.pendingMu.Lock()
+	defer ch.pendingMu.Unlock()
+	return load + len(ch.pendingDeliveries)
 }
 
 // logDeliveryError reports a failed delivery. Losing a race with channel close
