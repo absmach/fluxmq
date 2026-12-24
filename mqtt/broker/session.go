@@ -780,8 +780,12 @@ func (b *Broker) deleteDurableSessionState(ctx context.Context, clientID string)
 		}
 	}
 	if b.stores.messages != nil {
-		if err := b.stores.messages.DeleteByPrefix(clientID + "/"); err != nil {
-			return fmt.Errorf("failed to delete messages: %w", err)
+		// Client IDs may contain a slash, so clientID+"/" alone would also
+		// cover the messages of a client named "<clientID>/1".
+		for _, prefix := range []string{inflightPrefix, queuePrefix} {
+			if err := b.stores.messages.DeleteByPrefix(clientID + prefix); err != nil {
+				return fmt.Errorf("failed to delete messages: %w", err)
+			}
 		}
 	}
 	if b.stores.wills != nil {
