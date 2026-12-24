@@ -34,6 +34,8 @@ import (
 // errChannelClosed reports a write refused because the channel was closed.
 var errChannelClosed = errors.New("amqp channel closed")
 
+var errNoQueueManager = errors.New("queue manager not configured")
+
 // consumer represents a Basic.Consume subscription on a channel.
 type consumer struct {
 	tag        string
@@ -726,10 +728,11 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		route := resolver.Resolve(topic)
 		switch route.Kind {
 		case corebroker.RouteQueueCommit:
-			ch.handleQueueCommit(route, header)
-			if ch.confirmMode {
-				ch.sendPublisherAck()
+			err := ch.handleQueueCommit(route, header)
+			if err != nil {
+				ch.conn.logger.Warn("queue commit failed", "queue", route.QueueName, "error", err)
 			}
+			ch.confirmPublish(err)
 			return
 		case corebroker.RouteQueue:
 			ch.handleQueuePublish(route.PublishTopic, body, props, clientID)
@@ -737,8 +740,9 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		case corebroker.RouteQueueMalformed:
 			// Publishing it would enqueue a message into the queue the client
 			// was trying to control.
-			ch.conn.logger.Warn("queue control verb is not the last level",
-				"topic", topic, "verb", route.ControlVerb)
+			err := fmt.Errorf("queue address %q: %s must be the last level", topic, route.ControlVerb)
+			ch.conn.logger.Warn("queue publish rejected", "error", err)
+			ch.confirmPublish(err)
 			return
 		case corebroker.RouteQueueAck:
 			// AMQP 0.9.1 does not use ack-via-publish; skip.
@@ -794,18 +798,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		return
 	}
 
-	// Publisher confirms. Without them a failed queue publish closes the
-	// channel, as it does on the direct queue path, rather than vanishing; in
-	// a transaction that also stops tx.commit from reporting success.
-	switch {
-	case ch.confirmMode && publishErr != nil:
-		ch.sendPublisherNack()
-	case ch.confirmMode:
-		ch.sendPublisherAck()
-	case publishErr != nil:
-		code, text := amqp091QueueError(publishErr)
-		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
-	}
+	ch.settleQueuePublish(publishErr)
 }
 
 // publishToPubSub delivers through the topic router and settles the publisher
@@ -819,21 +812,12 @@ func (ch *Channel) publishToPubSub(pubsubTopic string, body []byte, props map[st
 				ch.conn.logger.Error("router match failed", "topic", pubsubTopic, "error", err)
 			}
 			ch.sendBasicReturn(method, header, body)
-			if ch.confirmMode {
-				ch.sendPublisherAck()
-			}
+			ch.confirmPublish(nil)
 			return
 		}
 	}
 
-	publishFailed := ch.conn.broker.Publish(ch.conn.publishContext(), pubsubTopic, body, props) != nil
-	if ch.confirmMode {
-		if publishFailed {
-			ch.sendPublisherNack()
-		} else {
-			ch.sendPublisherAck()
-		}
-	}
+	ch.confirmPublish(ch.conn.broker.Publish(ch.conn.publishContext(), pubsubTopic, body, props))
 }
 
 // bind adds a binding. Binding the same way again changes nothing.
@@ -1125,6 +1109,31 @@ func (ch *Channel) sendBasicReturn(method *codec.BasicPublish, header *codec.Con
 		ch.conn.logger.Error("failed to write return frames", "error", err)
 		return
 	}
+}
+
+// confirmPublish answers a publish in confirm mode, and does nothing outside
+// it. Confirms are numbered in the order they are sent, so a publish that is
+// not answered makes every later one confirm the wrong message.
+func (ch *Channel) confirmPublish(err error) {
+	switch {
+	case !ch.confirmMode:
+	case err != nil:
+		ch.sendPublisherNack()
+	default:
+		ch.sendPublisherAck()
+	}
+}
+
+// settleQueuePublish reports the outcome of a queue publish. Without confirms a
+// failure closes the channel rather than vanishing; in a transaction that also
+// stops tx.commit from reporting success.
+func (ch *Channel) settleQueuePublish(err error) {
+	if err != nil && !ch.confirmMode {
+		code, text := amqp091QueueError(err)
+		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
+		return
+	}
+	ch.confirmPublish(err)
 }
 
 func (ch *Channel) sendPublisherAck() {
@@ -2031,6 +2040,7 @@ func (ch *Channel) sendBasicCancel(consumerTag string) error {
 func (ch *Channel) handleQueuePublish(queueTopic string, body []byte, props map[string]string, clientID string) {
 	qm := ch.conn.broker.queueManager
 	if qm == nil {
+		ch.confirmPublish(errNoQueueManager)
 		return
 	}
 	source := message.SourceFromProperties(props)
@@ -2047,16 +2057,7 @@ func (ch *Channel) handleQueuePublish(queueTopic string, body []byte, props map[
 	if err != nil {
 		ch.conn.logger.Error("queue publish failed", "queue", queueTopic, "error", err)
 	}
-	if ch.confirmMode {
-		if err != nil {
-			ch.sendPublisherNack()
-		} else {
-			ch.sendPublisherAck()
-		}
-	} else if err != nil {
-		code, text := amqp091QueueError(err)
-		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
-	}
+	ch.settleQueuePublish(err)
 }
 
 func (ch *Channel) handleLocalDurableStreamPublish(queueName string, body []byte, props map[string]string, clientID string) {
@@ -2148,36 +2149,24 @@ func (ch *Channel) abandonLocalStreamPublish(err error) {
 }
 
 // handleQueueCommit processes a stream offset commit routed via the resolver.
-func (ch *Channel) handleQueueCommit(route corebroker.RouteResult, header *codec.ContentHeader) {
+func (ch *Channel) handleQueueCommit(route corebroker.RouteResult, header *codec.ContentHeader) error {
 	qm := ch.conn.broker.queueManager
 	if qm == nil {
-		ch.conn.logger.Warn("queue commit ignored: queue manager not configured", "queue", route.QueueName)
-		return
+		return errNoQueueManager
 	}
-	queueName := route.QueueName
-	if queueName == "" {
-		ch.conn.logger.Warn("queue commit missing queue name", "topic", route.PublishTopic)
-		return
+	if route.QueueName == "" {
+		return errors.New("missing queue name")
 	}
 	headers := header.Properties.Headers
 	groupID, ok := parseStringArg(headers[qtypes.PropCommitGroupID])
 	if !ok || groupID == "" {
-		ch.conn.logger.Warn("queue commit missing group id", "queue", queueName)
-		return
+		return errors.New("missing group id")
 	}
-	offsetVal, ok := headers[qtypes.PropCommitOffset]
-	if !ok {
-		ch.conn.logger.Warn("queue commit missing offset", "queue", queueName, "group", groupID)
-		return
+	offset, ok := parseInt64Arg(headers[qtypes.PropCommitOffset])
+	if !ok || offset < 0 {
+		return fmt.Errorf("group %q: missing or invalid offset", groupID)
 	}
-	n, ok := parseInt64Arg(offsetVal)
-	if !ok || n < 0 {
-		ch.conn.logger.Warn("queue commit invalid offset", "queue", queueName, "group", groupID)
-		return
-	}
-	if err := qm.CommitOffset(context.Background(), queueName, groupID, uint64(n)); err != nil {
-		ch.conn.logger.Warn("queue commit failed", "queue", queueName, "group", groupID, "error", err)
-	}
+	return qm.CommitOffset(context.Background(), route.QueueName, groupID, uint64(offset))
 }
 
 func extractConsumerGroup(args map[string]any) string {
