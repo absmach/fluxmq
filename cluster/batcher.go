@@ -43,7 +43,14 @@ type nodeWorker[T any] struct {
 	senders atomic.Int32
 }
 
-// nodeBatcher batches items per remote node and flushes on max size or max delay.
+// nodeBatcher batches items per remote node. Items for a node with no flush
+// running are sent at once; while one is running, further items are gathered
+// into the next batch. Batches therefore form only when there is enough traffic
+// to fill them, and light traffic is not delayed.
+//
+// With one flush worker, items reach a node in the order they were enqueued.
+// With more, a batch that has waited maxDelay is sent alongside a running
+// flush, and may overtake it.
 //
 // Enqueue and EnqueueAsync take ownership of the items they are given. When a
 // release function is configured, every item is passed to it exactly once,
@@ -215,6 +222,8 @@ func (b *nodeBatcher[T]) retire(nodeID string, worker *nodeWorker[T]) bool {
 
 func (b *nodeBatcher[T]) runWorker(nodeID string, worker *nodeWorker[T]) {
 	sem := make(chan struct{}, b.flushWorkers)
+	// flushed is signalled after a flush has given up its slot in sem.
+	flushed := make(chan struct{}, 1)
 	idle := time.NewTimer(b.idleTimeout)
 	defer idle.Stop()
 
@@ -230,7 +239,7 @@ func (b *nodeBatcher[T]) runWorker(nodeID string, worker *nodeWorker[T]) {
 			idle.Reset(b.idleTimeout)
 		case first := <-worker.ch:
 			idle.Stop()
-			pending, items, stopped := b.collect(worker.ch, first)
+			pending, items, stopped := b.collect(worker.ch, first, sem, flushed)
 			if stopped {
 				b.finish(pending, errBatcherStopped)
 				b.drainUntilIdle(nodeID, worker)
@@ -247,28 +256,46 @@ func (b *nodeBatcher[T]) runWorker(nodeID string, worker *nodeWorker[T]) {
 			}
 
 			go func(items []T, pending []batchRequest[T]) {
-				defer func() { <-sem }()
 				b.finish(pending, b.flush(nodeID, items))
+				<-sem
+				select {
+				case flushed <- struct{}{}:
+				default:
+				}
 			}(items, pending)
 			idle.Reset(b.idleTimeout)
 		}
 	}
 }
 
-// collect gathers requests behind first until the batch is full or maxDelay
-// passes. It reports whether the batcher stopped while collecting.
-func (b *nodeBatcher[T]) collect(ch <-chan batchRequest[T], first batchRequest[T]) ([]batchRequest[T], []T, bool) {
+// collect gathers the requests already queued behind first and, while a flush
+// holds a slot in sem, those that arrive after it. It returns when no flush is
+// running, when maxDelay has passed and a slot is free for another flush, or
+// when the batch is full. It reports whether the batcher stopped meanwhile.
+func (b *nodeBatcher[T]) collect(ch <-chan batchRequest[T], first batchRequest[T], sem, flushed <-chan struct{}) ([]batchRequest[T], []T, bool) {
 	pending := []batchRequest[T]{first}
 	items := append([]T(nil), first.items...)
 
 	timer := time.NewTimer(b.maxDelay)
 	defer timer.Stop()
+	delayed := false
 	for len(items) < b.maxSize {
+		select {
+		case req := <-ch:
+			pending = append(pending, req)
+			items = append(items, req.items...)
+			continue
+		default:
+		}
+		if running := len(sem); running == 0 || (delayed && running < cap(sem)) {
+			return pending, items, false
+		}
 		select {
 		case <-b.stopCh:
 			return pending, items, true
 		case <-timer.C:
-			return pending, items, false
+			delayed = true
+		case <-flushed:
 		case req := <-ch:
 			pending = append(pending, req)
 			items = append(items, req.items...)

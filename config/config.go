@@ -1032,10 +1032,11 @@ type TransportConfig struct {
 
 	// Inter-node routing batch policy.
 	// route_batch_max_size controls flush size.
-	// route_batch_max_delay controls max wait before flushing a partial batch.
-	// route_batch_flush_workers controls the number of concurrent flush
-	// goroutines per remote node. Higher values increase throughput when
-	// gRPC calls are slow but use more goroutines. Default: 4.
+	// route_batch_flush_workers controls how many batches may be in flight to
+	// one remote node. More than one raises throughput when gRPC calls are
+	// slow, but QoS 0 messages may then arrive out of order. Default: 1.
+	// route_batch_max_delay controls how long a partial batch waits behind a
+	// running flush before it is sent alongside it, given a free worker.
 	RouteBatchMaxSize      int           `yaml:"route_batch_max_size"`
 	RouteBatchMaxDelay     time.Duration `yaml:"route_batch_max_delay"`
 	RouteBatchFlushWorkers int           `yaml:"route_batch_flush_workers"`
@@ -1264,7 +1265,7 @@ func Default() *Config {
 				// Keep batches modest by default and latency low.
 				RouteBatchMaxSize:      256,
 				RouteBatchMaxDelay:     5 * time.Millisecond,
-				RouteBatchFlushWorkers: 4,
+				RouteBatchFlushWorkers: 1,
 				RoutePublishTimeout:    15 * time.Second,
 			},
 			Raft: RaftConfig{

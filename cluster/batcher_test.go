@@ -19,103 +19,109 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNodeBatcherFlushBySize(t *testing.T) {
-	stopCh := make(chan struct{})
-	defer close(stopCh)
+// gatedSender records batches and holds each until it is let through.
+type gatedSender struct {
+	started chan []int
+	proceed chan struct{}
+}
 
-	var (
-		mu    sync.Mutex
-		calls [][]int
-	)
+func newGatedSender() *gatedSender {
+	return &gatedSender{started: make(chan []int, 16), proceed: make(chan struct{}, 16)}
+}
 
-	b := newNodeBatcher[int](
-		3,
-		100*time.Millisecond,
-		1,
-		stopCh,
-		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		"test",
-		func(_ context.Context, _ string, items []int) error {
-			mu.Lock()
-			defer mu.Unlock()
-			cp := append([]int(nil), items...)
-			calls = append(calls, cp)
-			return nil
-		},
-	)
-
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i := 1; i <= 3; i++ {
-		wg.Add(1)
-		go func(v int) {
-			defer wg.Done()
-			<-start
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			if err := b.Enqueue(ctx, "node-a", []int{v}); err != nil {
-				t.Errorf("enqueue failed: %v", err)
-			}
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(calls) != 1 {
-		t.Fatalf("expected 1 flush call, got %d", len(calls))
-	}
-	if len(calls[0]) != 3 {
-		t.Fatalf("expected 3 items in batch, got %d", len(calls[0]))
+func (g *gatedSender) send(ctx context.Context, _ string, items []int) error {
+	g.started <- append([]int(nil), items...)
+	select {
+	case <-g.proceed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
-func TestNodeBatcherFlushByDelay(t *testing.T) {
+func (g *gatedSender) requireBatch(t *testing.T, want ...int) {
+	t.Helper()
+	select {
+	case got := <-g.started:
+		require.Equal(t, want, got)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("batch %v was not sent", want)
+	}
+}
+
+func newGatedBatcher(t *testing.T, sender *gatedSender, maxSize, workers int, maxDelay time.Duration) *nodeBatcher[int] {
+	t.Helper()
+	stopCh := make(chan struct{})
+	t.Cleanup(func() { close(stopCh) })
+	return newNodeBatcher(maxSize, maxDelay, workers, stopCh, slog.New(slog.NewTextHandler(io.Discard, nil)), "test", sender.send)
+}
+
+func TestNodeBatcherSendsAtOnceWhenIdle(t *testing.T) {
+	sender := newGatedSender()
+	b := newGatedBatcher(t, sender, 10, 1, time.Hour)
+	for i := range 3 {
+		sender.proceed <- struct{}{}
+		require.NoError(t, b.Enqueue(t.Context(), "node-a", []int{i}))
+		sender.requireBatch(t, i)
+	}
+}
+
+func TestNodeBatcherGathersWhileFlushing(t *testing.T) {
+	sender := newGatedSender()
+	b := newGatedBatcher(t, sender, 3, 1, time.Millisecond)
+	require.NoError(t, b.EnqueueAsync(t.Context(), "node-a", []int{0}))
+	sender.requireBatch(t, 0)
+
+	for i := 1; i <= 5; i++ {
+		require.NoError(t, b.EnqueueAsync(t.Context(), "node-a", []int{i}))
+	}
+	sender.proceed <- struct{}{}
+	sender.requireBatch(t, 1, 2, 3)
+	sender.proceed <- struct{}{}
+	sender.requireBatch(t, 4, 5)
+	sender.proceed <- struct{}{}
+}
+
+func TestNodeBatcherFlushesAlongsideSlowFlushAfterDelay(t *testing.T) {
+	sender := newGatedSender()
+	b := newGatedBatcher(t, sender, 10, 2, time.Millisecond)
+	require.NoError(t, b.EnqueueAsync(t.Context(), "node-a", []int{1}))
+	sender.requireBatch(t, 1)
+	require.NoError(t, b.EnqueueAsync(t.Context(), "node-a", []int{2}))
+	sender.requireBatch(t, 2)
+	sender.proceed <- struct{}{}
+	sender.proceed <- struct{}{}
+}
+
+// QoS 0 publishes do not wait for their flush, so nothing but the batcher keeps
+// one publisher's messages in order.
+func TestNodeBatcherDefaultKeepsOrder(t *testing.T) {
+	const count = 200
+	var (
+		mu  sync.Mutex
+		got []int
+	)
 	stopCh := make(chan struct{})
 	defer close(stopCh)
-
-	var (
-		mu    sync.Mutex
-		calls [][]int
-	)
-
-	delay := 25 * time.Millisecond
-	b := newNodeBatcher[int](
-		10,
-		delay,
-		1,
-		stopCh,
-		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		"test",
+	b := newNodeBatcher(4, time.Microsecond, defaultRouteBatchFlushWorkers, stopCh, nil, "test",
 		func(_ context.Context, _ string, items []int) error {
+			if items[0]%3 == 0 {
+				time.Sleep(time.Millisecond) // an occasional slow call
+			}
 			mu.Lock()
 			defer mu.Unlock()
-			cp := append([]int(nil), items...)
-			calls = append(calls, cp)
+			got = append(got, items...)
 			return nil
-		},
-	)
-
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := b.Enqueue(ctx, "node-a", []int{1}); err != nil {
-		t.Fatalf("enqueue failed: %v", err)
+		})
+	for i := range count {
+		require.NoError(t, b.EnqueueAsync(t.Context(), "node-a", []int{i}))
 	}
-	elapsed := time.Since(start)
-	if elapsed < delay {
-		t.Fatalf("expected delay-based flush to wait at least %v, got %v", delay, elapsed)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(calls) != 1 {
-		t.Fatalf("expected 1 flush call, got %d", len(calls))
-	}
-	if len(calls[0]) != 1 {
-		t.Fatalf("expected 1 item in batch, got %d", len(calls[0]))
-	}
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == count
+	}, 5*time.Second, time.Millisecond)
+	assert.IsIncreasing(t, got)
 }
 
 func TestNodeBatcherChunksOversizedFlush(t *testing.T) {

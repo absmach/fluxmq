@@ -46,7 +46,7 @@ const (
 	// Bounds the backoff of the node metadata registration retry.
 	nodeMetadataRetryMaxBackoff = 30 * time.Second
 
-	defaultRouteBatchFlushWorkers = 4
+	defaultRouteBatchFlushWorkers = 1
 )
 
 var (
