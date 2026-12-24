@@ -358,3 +358,35 @@ func TestSelfHealRestoresMissingQueueConsumerKey(t *testing.T) {
 
 	assert.True(t, etcdKeyExists(t, c, key), "self-heal must restore tracked key missing from etcd")
 }
+
+func TestSelfHealRestoresOnlyMissingKeys(t *testing.T) {
+	c := newSingleNodeEtcdCluster(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	const clientID = "self-heal-subscriber"
+	require.NoError(t, c.AddEphemeralSubscription(ctx, clientID, "a/b", 1, storage.SubscribeOptions{}))
+	require.NoError(t, c.putWithSessionLease(ctx, nodesPrefix+c.nodeID, "{}"))
+
+	for _, key := range []string{subscriptionsPrefix + clientID, nodesPrefix + c.nodeID} {
+		t.Run(key, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			before, err := c.client.Get(ctx, key)
+			require.NoError(t, err)
+			require.Len(t, before.Kvs, 1)
+
+			c.selfHealLeasedKeys()
+
+			after, err := c.client.Get(ctx, key)
+			require.NoError(t, err)
+			require.Len(t, after.Kvs, 1)
+			assert.Equal(t, before.Kvs[0].ModRevision, after.Kvs[0].ModRevision, "a key that is there is not written again")
+
+			_, err = c.client.Delete(ctx, key)
+			require.NoError(t, err)
+			c.selfHealLeasedKeys()
+			assert.True(t, etcdKeyExists(t, c, key), "a missing key is restored")
+		})
+	}
+}

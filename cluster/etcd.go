@@ -2820,8 +2820,7 @@ func (c *EtcdCluster) reconcileSessionOwnerCache() {
 }
 
 // selfHealLeasedKeys re-registers tracked leased keys that are missing from
-// etcd (deleted by lease expiry while watch events were missed). All leased
-// keys live under sessionsPrefix or queueConsumersPrefix.
+// etcd (deleted by lease expiry while watch events were missed).
 func (c *EtcdCluster) selfHealLeasedKeys() {
 	c.leaseMu.Lock()
 	tracked := maps.Clone(c.leasedKeys)
@@ -2834,7 +2833,7 @@ func (c *EtcdCluster) selfHealLeasedKeys() {
 	defer cancel()
 
 	existing := make(map[string]struct{}, len(tracked))
-	for _, prefix := range []string{sessionsPrefix, queueConsumersPrefix} {
+	for _, prefix := range []string{sessionsPrefix, queueConsumersPrefix, subscriptionsPrefix, nodesPrefix} {
 		resp, err := c.client.Get(ctx, prefix, clientv3.WithPrefix(), clientv3.WithKeysOnly())
 		if err != nil {
 			c.logger.Error("leased key self-heal scan failed",
@@ -2848,11 +2847,16 @@ func (c *EtcdCluster) selfHealLeasedKeys() {
 	}
 
 	restored := 0
-	for key, value := range tracked {
+	for key := range tracked {
 		if _, isSessionOwner := parseSessionOwnerKey(key); isSessionOwner {
 			continue
 		}
 		if _, ok := existing[key]; ok {
+			continue
+		}
+		// It may have been removed on purpose since the scan began.
+		value, ok := c.getLeasedKey(key)
+		if !ok {
 			continue
 		}
 		if err := c.putWithSessionLease(ctx, key, value); err != nil {
