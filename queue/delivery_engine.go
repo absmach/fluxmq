@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -227,6 +228,12 @@ func (e *DeliveryEngine) deliverToGroup(ctx context.Context, config *types.Queue
 	if len(consumers) == 0 {
 		return false
 	}
+	// The first consumer takes what there is, up to a batch, so a fixed order
+	// would starve the others while messages arrive slowly. Map order is not
+	// random enough: it favours one entry of a small map.
+	rand.Shuffle(len(consumers), func(i, j int) {
+		consumers[i], consumers[j] = consumers[j], consumers[i]
+	})
 
 	delivered := false
 	for _, consumerID := range consumers {
