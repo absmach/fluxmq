@@ -58,8 +58,6 @@ func TestVersionConstants(t *testing.T) {
 	assert.Equal(t, uint8(1), IndexVersion)
 	assert.Equal(t, uint8(1), TimeIndexVersion)
 	assert.Equal(t, uint8(1), BatchVersion)
-	assert.Equal(t, uint8(1), CursorVersion)
-	assert.Equal(t, uint8(1), PELVersion)
 }
 
 func TestDefaultConstants(t *testing.T) {
@@ -68,23 +66,13 @@ func TestDefaultConstants(t *testing.T) {
 	assert.Equal(t, 1024*1024, DefaultMaxBatchSize)
 	assert.Equal(t, 64*1024, DefaultWriteBufferSize)
 	assert.Equal(t, 32*1024, DefaultReadBufferSize)
-	assert.Equal(t, 10000, DefaultPELCompactThreshold)
 }
 
 func TestFileExtensions(t *testing.T) {
 	assert.Equal(t, ".seg", SegmentExtension)
 	assert.Equal(t, ".idx", IndexExtension)
 	assert.Equal(t, ".tix", TimeIndexExtension)
-	assert.Equal(t, ".cur", CursorExtension)
-	assert.Equal(t, ".pel", PELExtension)
 	assert.Equal(t, ".tmp", TempExtension)
-}
-
-func TestPELOperationConstants(t *testing.T) {
-	assert.Equal(t, PELOperation(1), PELOpAdd)
-	assert.Equal(t, PELOperation(2), PELOpAck)
-	assert.Equal(t, PELOperation(3), PELOpClaim)
-	assert.Equal(t, PELOperation(4), PELOpExpire)
 }
 
 func TestErrors(t *testing.T) {
