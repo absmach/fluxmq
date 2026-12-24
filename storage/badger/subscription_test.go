@@ -436,3 +436,31 @@ func cleanupSubscriptionStore(t *testing.T, store *SubscriptionStore) {
 		store.db.Close() //nolint:errcheck // test teardown
 	}
 }
+
+func TestSubscriptionStore_ClientIDContainingSeparator(t *testing.T) {
+	store := setupSubscriptionStore(t)
+	defer cleanupSubscriptionStore(t, store)
+
+	for _, clientID := range []string{"dev", "dev:1", "dev:"} {
+		require.NoError(t, store.Add(&storage.Subscription{ClientID: clientID, Filter: "cmd/" + clientID, QoS: 1}))
+	}
+
+	filtersOf := func(clientID string) []string {
+		subs, err := store.GetForClient(clientID)
+		require.NoError(t, err)
+		var filters []string
+		for _, sub := range subs {
+			assert.Equal(t, clientID, sub.ClientID)
+			filters = append(filters, sub.Filter)
+		}
+		return filters
+	}
+	assert.Equal(t, []string{"cmd/dev"}, filtersOf("dev"))
+	assert.Equal(t, []string{"cmd/dev:"}, filtersOf("dev:"))
+
+	require.NoError(t, store.RemoveAll("dev"))
+	assert.Empty(t, filtersOf("dev"))
+	assert.Equal(t, []string{"cmd/dev:"}, filtersOf("dev:"))
+	assert.Equal(t, []string{"cmd/dev:1"}, filtersOf("dev:1"))
+	assert.Equal(t, 2, store.Count())
+}

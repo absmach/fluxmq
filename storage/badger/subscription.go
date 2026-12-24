@@ -86,19 +86,13 @@ func (s *SubscriptionStore) Remove(clientID, filter string) error {
 
 // RemoveAll removes all subscriptions for a client.
 func (s *SubscriptionStore) RemoveAll(clientID string) error {
-	prefix := fmt.Sprintf("sub:%s:", clientID)
-
 	return s.db.Update(func(txn *badger.Txn) error {
-		opts := badger.DefaultIteratorOptions
-		opts.Prefix = []byte(prefix)
-		opts.PrefetchValues = false
-		it := txn.NewIterator(opts)
-		defer it.Close()
-
 		var keys [][]byte
-		for it.Rewind(); it.Valid(); it.Next() {
-			key := it.Item().KeyCopy(nil)
+		err := forEachClientSubscription(txn, clientID, func(key []byte, _ *storage.Subscription) {
 			keys = append(keys, key)
+		})
+		if err != nil {
+			return err
 		}
 
 		// Delete all collected keys
@@ -115,35 +109,39 @@ func (s *SubscriptionStore) RemoveAll(clientID string) error {
 
 // GetForClient returns all subscriptions for a client.
 func (s *SubscriptionStore) GetForClient(clientID string) ([]*storage.Subscription, error) {
-	prefix := fmt.Sprintf("sub:%s:", clientID)
 	var subs []*storage.Subscription
 
 	err := s.db.View(func(txn *badger.Txn) error {
-		opts := badger.DefaultIteratorOptions
-		opts.Prefix = []byte(prefix)
-		it := txn.NewIterator(opts)
-		defer it.Close()
-
-		for it.Rewind(); it.Valid(); it.Next() {
-			item := it.Item()
-
-			err := item.Value(func(val []byte) error {
-				var sub storage.Subscription
-				if err := json.Unmarshal(val, &sub); err != nil {
-					return err
-				}
-				subs = append(subs, &sub)
-				return nil
-			})
-			if err != nil {
-				return fmt.Errorf("failed to unmarshal subscription: %w", err)
-			}
-		}
-
-		return nil
+		return forEachClientSubscription(txn, clientID, func(_ []byte, sub *storage.Subscription) {
+			subs = append(subs, sub)
+		})
 	})
 
 	return subs, err
+}
+
+// forEachClientSubscription calls fn for every subscription of the client.
+// Client IDs may contain the key separator, so the key prefix of "dev" also
+// covers the subscriptions of "dev:1", which are skipped.
+func forEachClientSubscription(txn *badger.Txn, clientID string, fn func(key []byte, sub *storage.Subscription)) error {
+	opts := badger.DefaultIteratorOptions
+	opts.Prefix = []byte("sub:" + clientID + ":")
+	it := txn.NewIterator(opts)
+	defer it.Close()
+
+	for it.Rewind(); it.Valid(); it.Next() {
+		var sub storage.Subscription
+		err := it.Item().Value(func(val []byte) error {
+			return json.Unmarshal(val, &sub)
+		})
+		if err != nil {
+			return fmt.Errorf("failed to unmarshal subscription: %w", err)
+		}
+		if sub.ClientID == clientID {
+			fn(it.Item().KeyCopy(nil), &sub)
+		}
+	}
+	return nil
 }
 
 // GetByFilter returns all subscriptions for an exact topic filter.
