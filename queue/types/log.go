@@ -628,28 +628,3 @@ func ExtractRoutingKey(topic, queueRoot string) string {
 	// Remaining topic levels are the routing key.
 	return strings.Join(topicLevels[t:], "/")
 }
-
-// ExtractQueueRoot extracts the queue root from a topic.
-// Convention: $queue/{name} is the root, everything after is routing key.
-// Example: "$queue/tasks/images" -> queue root is "$queue/tasks".
-func ExtractQueueRoot(topic string) string {
-	if !strings.HasPrefix(topic, "$queue/") {
-		return ""
-	}
-
-	// Remove $queue/ prefix
-	rest := strings.TrimPrefix(topic, "$queue/")
-
-	// Find the first segment (queue name)
-	parts := strings.SplitN(rest, "/", 2)
-	if len(parts) == 0 {
-		return ""
-	}
-
-	return "$queue/" + parts[0]
-}
-
-// IsQueueWildcard returns true if the pattern contains wildcards.
-func IsQueueWildcard(pattern string) bool {
-	return strings.Contains(pattern, "+") || strings.Contains(pattern, "#")
-}
