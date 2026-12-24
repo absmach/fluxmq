@@ -45,6 +45,7 @@ type consumer struct {
 	pattern    string
 	groupID    string
 	noAck      bool
+	stream     bool // reads a stream, whose cursor advances without settlement
 	exclusive  bool
 }
 
@@ -979,17 +980,18 @@ func (ch *Channel) drainPending() {
 func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, props map[string]string) error {
 	deliveryTag := ch.conn.nextDeliveryTag()
 
+	offset, queued := message.QueueOffsetFromProperties(props)
+	delivery := &unackedDelivery{
+		deliveryTag: deliveryTag,
+		routingKey:  topic,
+		queueName:   cons.queueName,
+		groupID:     props[message.PropertyGroupID],
+		offset:      offset,
+		queued:      queued,
+	}
 	if !cons.noAck {
 		ch.unackedMu.Lock()
-		offset, queued := message.QueueOffsetFromProperties(props)
-		ch.unacked[deliveryTag] = &unackedDelivery{
-			deliveryTag: deliveryTag,
-			routingKey:  topic,
-			queueName:   cons.queueName,
-			groupID:     props[message.PropertyGroupID],
-			offset:      offset,
-			queued:      queued,
-		}
+		ch.unacked[deliveryTag] = delivery
 		ch.unackedMu.Unlock()
 	}
 
@@ -1079,6 +1081,13 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 
 	ch.conn.broker.stats.IncrementMessagesSent()
 	ch.conn.broker.stats.AddBytesSent(uint64(len(payload)))
+
+	// A no-ack consumer never settles, so the queue has to be told here that
+	// the message is done. Without it the message stays pending, is delivered
+	// again and ends up in the dead-letter queue.
+	if cons.noAck && !cons.stream {
+		ch.ackDelivery(delivery)
+	}
 	return nil
 }
 
@@ -1572,6 +1581,7 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 		pattern:    pattern,
 		groupID:    groupID,
 		noAck:      m.NoAck,
+		stream:     isStream,
 		exclusive:  m.Exclusive,
 	}
 
@@ -1854,7 +1864,8 @@ func (ch *Channel) ackDelivery(ud *unackedDelivery) {
 	}
 	qm := ch.conn.broker.queueManager
 	if qm != nil {
-		if err := qm.Ack(context.Background(), ud.queueName, ud.groupID, ud.offset); err != nil {
+		// The message is done even if the connection has just closed.
+		if err := qm.Ack(context.WithoutCancel(ch.conn.publishContext()), ud.queueName, ud.groupID, ud.offset); err != nil {
 			ch.conn.logger.Warn("queue ack failed", "queue", ud.queueName, "offset", ud.offset, "group_id", ud.groupID, "error", err)
 		}
 	}
