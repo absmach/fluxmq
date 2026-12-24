@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,7 +44,14 @@ type ConsumerGroupStateStore struct {
 	dirty  map[groupRef]bool
 
 	writeLocks keylock.Sharded
+
+	stop      chan struct{}
+	stopOnce  sync.Once
+	flushDone chan struct{}
 }
+
+// groupFlushInterval is how long a group marked dirty may stay unwritten.
+const groupFlushInterval = time.Second
 
 const consumerGroupVersion uint8 = 2
 
@@ -64,13 +72,34 @@ func NewConsumerGroupStateStore(baseDir string) (*ConsumerGroupStateStore, error
 		dir:    dir,
 		groups: make(map[string]map[string]*types.ConsumerGroup),
 		dirty:  make(map[groupRef]bool),
+
+		stop:      make(chan struct{}),
+		flushDone: make(chan struct{}),
 	}
 
 	if err := store.loadAll(); err != nil {
 		return nil, fmt.Errorf("failed to load consumer groups: %w", err)
 	}
 
+	go store.flushLoop()
 	return store, nil
+}
+
+// flushLoop writes groups marked dirty until the store is closed.
+func (s *ConsumerGroupStateStore) flushLoop() {
+	defer close(s.flushDone)
+	ticker := time.NewTicker(groupFlushInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+			if err := s.Sync(); err != nil {
+				slog.Warn("failed to write consumer group state", slog.String("error", err.Error()))
+			}
+		}
+	}
 }
 
 func decodeConsumerGroupState(data []byte) (*types.ConsumerGroup, bool, error) {
@@ -250,7 +279,18 @@ func (s *ConsumerGroupStateStore) Save(state *types.ConsumerGroup) error {
 	return s.flush(ref, state)
 }
 
-// flush writes one group to disk outside the map lock.
+// MarkDirty has a stored group written within groupFlushInterval. Use it, and
+// not Save, only for state that is recovered from elsewhere after a crash.
+func (s *ConsumerGroupStateStore) MarkDirty(queueName, groupID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.groups[queueName][groupID]; ok {
+		s.dirty[groupRef{queueName: queueName, groupID: groupID}] = true
+	}
+}
+
+// flush writes one group to disk outside the map lock, unless it was deleted
+// or replaced in the meantime.
 //
 // The dirty flag is cleared before the write rather than after: a mutation
 // arriving mid-write must leave the group dirty for the next Sync, and clearing
@@ -262,8 +302,14 @@ func (s *ConsumerGroupStateStore) flush(ref groupRef, state *types.ConsumerGroup
 	defer writeLock.Unlock()
 
 	s.mu.Lock()
-	delete(s.dirty, ref)
+	current := s.groups[ref.queueName][ref.groupID] == state
+	if current {
+		delete(s.dirty, ref)
+	}
 	s.mu.Unlock()
+	if !current {
+		return nil
+	}
 
 	if err := s.writeGroup(ref, state); err != nil {
 		s.mu.Lock()
@@ -446,8 +492,10 @@ func (s *ConsumerGroupStateStore) Sync() error {
 	return errors.Join(errs...)
 }
 
-// Close closes the store.
+// Close writes what is dirty and closes the store.
 func (s *ConsumerGroupStateStore) Close() error {
+	s.stopOnce.Do(func() { close(s.stop) })
+	<-s.flushDone
 	return s.Sync()
 }
 
