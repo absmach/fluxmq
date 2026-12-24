@@ -12,7 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -1326,6 +1325,16 @@ func (ch *Channel) mayWriteQueue(name string) bool {
 	return false
 }
 
+// redeclareChanges reports whether redeclaring a queue changes any of the
+// settings a declare can set. Only then does it need permission and a save.
+func redeclareChanges(before, after *qtypes.QueueConfig) bool {
+	return before.Type != after.Type ||
+		before.Retention != after.Retention ||
+		before.MessageTTL != after.MessageTTL ||
+		before.Durable != after.Durable ||
+		before.ExpiresAfter != after.ExpiresAfter
+}
+
 func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 	if m.Passive {
 		if !ch.queueExists(m.Queue) {
@@ -1381,6 +1390,7 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 					"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
 			}
 			if existing, getErr := qm.GetQueue(context.Background(), m.Queue); getErr == nil && existing != nil {
+				// redeclareChanges must compare every field set here.
 				updated := *existing
 				updated.Type = qtypes.QueueType(queueType)
 				if queueType == string(qtypes.QueueTypeStream) {
@@ -1395,16 +1405,18 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 						updated.ExpiresAfter = 5 * time.Minute
 					}
 				}
-				if !reflect.DeepEqual(updated, *existing) && !ch.mayWriteQueue(m.Queue) {
-					return ch.sendChannelClose(codec.AccessRefused,
-						"queue change not authorized", codec.ClassQueue, codec.MethodQueueDeclare)
-				}
-				if err := qm.UpdateQueue(context.Background(), updated); err != nil {
-					if errors.Is(err, queuepkg.ErrProtectedQueueMutation) {
-						return ch.sendChannelClose(codec.PreconditionFailed,
-							"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
+				if redeclareChanges(existing, &updated) {
+					if !ch.mayWriteQueue(m.Queue) {
+						return ch.sendChannelClose(codec.AccessRefused,
+							"queue change not authorized", codec.ClassQueue, codec.MethodQueueDeclare)
 					}
-					ch.conn.logger.Warn("failed to update queue config", "queue", m.Queue, "error", err)
+					if err := qm.UpdateQueue(context.Background(), updated); err != nil {
+						if errors.Is(err, queuepkg.ErrProtectedQueueMutation) {
+							return ch.sendChannelClose(codec.PreconditionFailed,
+								"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
+						}
+						ch.conn.logger.Warn("failed to update queue config", "queue", m.Queue, "error", err)
+					}
 				}
 			}
 		}

@@ -6,11 +6,13 @@ package broker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/absmach/fluxmq/amqp/codec"
 	corebroker "github.com/absmach/fluxmq/broker"
+	qstorage "github.com/absmach/fluxmq/queue/storage"
 	qtypes "github.com/absmach/fluxmq/queue/types"
 	amqp091 "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
@@ -18,10 +20,11 @@ import (
 )
 
 const (
-	ownQueue     = "own"
-	foreignQueue = "foreign"
-	ownExchange  = "ex"
-	queueTypeArg = "x-queue-type"
+	ownQueue      = "own"
+	foreignQueue  = "foreign"
+	ownExchange   = "ex"
+	queueTypeArg  = "x-queue-type"
+	messageTTLArg = "x-message-ttl"
 )
 
 // publishACL authenticates everyone, permits every subscription, and permits
@@ -103,42 +106,87 @@ func streamArgs(maxAge string) amqp091.Table {
 }
 
 func TestRedeclareNeedsPublishPermissionToChangeQueue(t *testing.T) {
-	const dayRetention = 24 * time.Hour
 	stream := streamArgs("1D")
+	ttl := streamArgs("1D")
+	ttl[messageTTLArg] = int32(1000)
 	cases := []struct {
-		name    string
-		acl     publishACL
-		args    amqp091.Table
-		allowed bool
-		want    time.Duration
+		name      string
+		args      amqp091.Table
+		transient bool
+		// change is what the redeclare does to the queue if it is permitted.
+		change func(*qtypes.QueueConfig)
 	}{
-		{name: "same settings", args: stream, allowed: true, want: dayRetention},
-		{name: "changed without permission", args: streamArgs("1s"), want: dayRetention},
+		{name: "nothing", args: stream},
 		{
-			name: "changed with permission", acl: publishACL{foreignQueue: true},
-			args:    streamArgs("1s"),
-			allowed: true, want: time.Second,
+			name: "retention", args: streamArgs("1s"),
+			change: func(cfg *qtypes.QueueConfig) { cfg.Retention.RetentionTime = time.Second },
+		},
+		{
+			name: "type", args: amqp091.Table{queueTypeArg: string(qtypes.QueueTypeClassic)},
+			change: func(cfg *qtypes.QueueConfig) { cfg.Type = qtypes.QueueTypeClassic },
+		},
+		{
+			name:   "message TTL",
+			args:   ttl,
+			change: func(cfg *qtypes.QueueConfig) { cfg.MessageTTL = time.Second },
+		},
+		{
+			name: "durability and expiry", args: stream, transient: true,
+			change: func(cfg *qtypes.QueueConfig) { cfg.Durable, cfg.ExpiresAfter = false, 5*time.Minute },
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			live := newLiveBroker(t)
-			live.SetAuthEngine(corebroker.NewAuthEngine(tc.acl, tc.acl))
-			cfg := qtypes.DefaultQueueConfig(foreignQueue, "$queue/"+foreignQueue+"/#")
-			cfg.Type = qtypes.QueueTypeStream
-			cfg.Retention = extractStreamRetention(stream)
-			require.Equal(t, dayRetention, cfg.Retention.RetentionTime)
-			require.NoError(t, live.queues.CreateQueue(t.Context(), cfg))
-
-			_, err := live.channel(t, "user").QueueDeclare(foreignQueue, true, false, false, false, tc.args)
-			if tc.allowed {
+		for _, permitted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/permitted=%t", tc.name, permitted), func(t *testing.T) {
+				live := newLiveBroker(t)
+				acl := publishACL{foreignQueue: permitted}
+				live.SetAuthEngine(corebroker.NewAuthEngine(acl, acl))
+				cfg := qtypes.DefaultQueueConfig(foreignQueue, "$queue/"+foreignQueue+"/#")
+				cfg.Type = qtypes.QueueTypeStream
+				cfg.Retention = extractStreamRetention(stream)
+				require.NoError(t, live.queues.CreateQueue(t.Context(), cfg))
+				want, err := live.queues.GetQueue(t.Context(), foreignQueue)
 				require.NoError(t, err)
-			} else {
-				requireAccessRefused(t, err)
-			}
-			got, err := live.queues.GetQueue(t.Context(), foreignQueue)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got.Retention.RetentionTime)
+
+				_, err = live.channel(t, "user").QueueDeclare(foreignQueue, !tc.transient, false, false, false, tc.args)
+				if tc.change == nil || permitted {
+					require.NoError(t, err)
+				} else {
+					requireAccessRefused(t, err)
+				}
+
+				if tc.change != nil && permitted {
+					tc.change(want)
+				}
+				got, err := live.queues.GetQueue(t.Context(), foreignQueue)
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+// Clients declare their queues each time they connect, and a save writes to disk.
+func TestRedeclareSavesOnlyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ttl   int32
+		saves int
+	}{
+		{name: "same settings", ttl: 1000, saves: 0},
+		{name: "changed settings", ttl: 2000, saves: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, _ := newTestChannel(t)
+			stored := qtypes.DefaultQueueConfig(ownQueue, "$queue/"+ownQueue+"/#")
+			stored.MessageTTL = time.Second
+			queues := &mockChannelQueueManager{queueCfg: &stored, createQueueErr: qstorage.ErrQueueAlreadyExists}
+			ch.conn.broker.queueManager = queues
+
+			require.NoError(t, ch.handleQueueDeclare(&codec.QueueDeclare{
+				Queue: ownQueue, Durable: true, Arguments: map[string]any{messageTTLArg: tc.ttl},
+			}))
+			assert.Len(t, queues.updatedQueues, tc.saves)
 		})
 	}
 }
