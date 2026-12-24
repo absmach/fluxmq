@@ -431,6 +431,14 @@ func warnListenerScopedBinding(cfg *config.Config, logger *slog.Logger) {
 }
 
 func main() {
+	// Deferred first, so it runs after every other cleanup.
+	serverFailed := false
+	defer func() {
+		if serverFailed {
+			os.Exit(1)
+		}
+	}()
+
 	configFile := flag.String("config", "", "Path to configuration file")
 	configOptional := flag.Bool("config-optional", false,
 		"Fall back to built-in defaults when --config names a file that does not exist")
@@ -1567,6 +1575,7 @@ func main() {
 			slog.Info("Received shutdown signal", "signal", sig)
 		case err := <-serverErr:
 			slog.Error("Server error", "error", err)
+			serverFailed = true
 		}
 		break
 	}
