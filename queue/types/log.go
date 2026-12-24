@@ -505,20 +505,20 @@ func (g *ConsumerGroup) StealableEntries(visibilityTimeout time.Duration, exclud
 	cutoff := time.Now().Add(-visibilityTimeout)
 
 	for consumerID, entries := range g.PEL {
-		if consumerID == excludeConsumer {
-			for _, e := range entries {
-				if e != nil && e.Returned() {
-					stealable = append(stealable, e)
-				}
-			}
-			continue
-		}
-		// A returned entry is older than any cutoff.
+		own := consumerID == excludeConsumer
 		_, registered := g.Consumers[consumerID]
 		for _, e := range entries {
-			if e != nil && (!registered || e.ClaimedAt.Before(cutoff)) {
-				stealable = append(stealable, e)
+			if e == nil {
+				continue
 			}
+			if own && !e.Returned() {
+				continue
+			}
+			// A returned entry is older than any cutoff.
+			if registered && !e.ClaimedAt.Before(cutoff) {
+				continue
+			}
+			stealable = append(stealable, e)
 		}
 	}
 
