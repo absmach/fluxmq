@@ -127,6 +127,9 @@ type QueueForwarder interface {
 	// ForwardGroupOp forwards a consumer group mutation to the Raft leader
 	// node for the given queue.
 	ForwardGroupOp(ctx context.Context, nodeID, queueName string, op *clusterv1.GroupOperation) error
+
+	// SettleQueueMessage settles a queue message on the node that stores it.
+	SettleQueueMessage(ctx context.Context, nodeID string, settlement *clusterv1.SettleQueueMessageRequest) error
 }
 
 // QueueConsumerRegistry keeps the existing composite for compatibility.

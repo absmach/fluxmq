@@ -205,6 +205,10 @@ func (n *NoopCluster) ForwardGroupOp(ctx context.Context, nodeID, queueName stri
 	return ErrClusterNotEnabled
 }
 
+func (n *NoopCluster) SettleQueueMessage(_ context.Context, _ string, _ *clusterv1.SettleQueueMessageRequest) error {
+	return ErrClusterNotEnabled
+}
+
 // Leadership - always leader in single-node
 
 func (n *NoopCluster) IsLeader(_ context.Context) bool {

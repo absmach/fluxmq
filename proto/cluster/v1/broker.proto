@@ -39,6 +39,10 @@ service BrokerService {
   // operation through its coordinator so it goes through Raft consensus.
   rpc ForwardGroupOp(ForwardGroupOpRequest) returns (ForwardGroupOpResponse);
 
+  // SettleQueueMessage settles a queue message on the node that stores it, for
+  // a consumer that is connected to another node.
+  rpc SettleQueueMessage(SettleQueueMessageRequest) returns (SettleQueueMessageResponse);
+
   // ForwardPublishBatch forwards messages to a node for local fan-out.
   // The receiving node matches its own local subscriptions and delivers.
   // This replaces per-subscriber routing with per-node routing.
@@ -159,6 +163,11 @@ message QueuedMessage {
 message Subscription {
   string filter = 1;
   uint32 qos = 2;
+  bool no_local = 3;
+  bool retain_as_published = 4;
+  uint32 retain_handling = 5;
+  string consumer_group = 6;
+  string share_name = 7;
 }
 
 message WillMessage {
@@ -168,6 +177,8 @@ message WillMessage {
   bool retain = 4;
   uint32 delay = 5;
   int64 disconnect_time = 6;
+  uint32 expiry = 7;
+  map<string, string> properties = 8;
 }
 
 // =============================================================================
@@ -276,6 +287,28 @@ message RouteQueueBatchResponse {
   string error = 2;
   uint32 delivered = 3;
   repeated RouteQueueBatchError failures = 4;
+}
+
+enum QueueSettlement {
+  QUEUE_SETTLEMENT_UNSPECIFIED = 0;
+  QUEUE_SETTLEMENT_ACK = 1;
+  QUEUE_SETTLEMENT_NACK = 2;
+  QUEUE_SETTLEMENT_REJECT = 3;
+}
+
+message SettleQueueMessageRequest {
+  string queue_name = 1;
+  string group_id = 2;
+  // offset is the position in the queue log of the receiving node.
+  uint64 offset = 3;
+  QueueSettlement settlement = 4;
+  // reason applies to a rejection.
+  string reason = 5;
+}
+
+message SettleQueueMessageResponse {
+  bool success = 1;
+  string error = 2;
 }
 
 // =============================================================================

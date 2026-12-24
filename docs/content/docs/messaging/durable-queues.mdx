@@ -471,7 +471,7 @@ Queue deliveries include properties that make acknowledgments and observability 
 - `message-id` (required for ack/nack/reject)
 - `group-id` (consumer group name)
 - `queue` (queue name)
-- `offset` (sequence number)
+- `offset` (sequence number; in a cluster it can also identify the node that stores the message, so return it unchanged)
 
 Stream deliveries also include:
 

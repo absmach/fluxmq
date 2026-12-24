@@ -907,6 +907,18 @@ func TestDeliverStreamRemovesConsumerOnClientNotConnectedError(t *testing.T) {
 	}
 }
 
+// remoteReader is the directory entry of a stream consumer on another node.
+func remoteReader() *cluster.QueueConsumerInfo {
+	return &cluster.QueueConsumerInfo{
+		QueueName:   testQueueEvents,
+		GroupID:     "readers",
+		ConsumerID:  testRemoteConsumerID,
+		ClientID:    testRemoteClientID,
+		Mode:        string(types.GroupModeStream),
+		ProxyNodeID: testNode2,
+	}
+}
+
 func TestDeliverStreamRemovesRemoteConsumerOnBatchClientNotConnectedError(t *testing.T) {
 	remote := &batchRemoteRouter{
 		mockRemoteRouter: mockRemoteRouter{
@@ -915,6 +927,7 @@ func TestDeliverStreamRemovesRemoteConsumerOnBatchClientNotConnectedError(t *tes
 		batchErr: fmt.Errorf("%w: route queue batch failed after 3 retries: client remote-client queue events", corebroker.ErrClientNotConnected),
 	}
 
+	remote.consumers = []*cluster.QueueConsumerInfo{remoteReader()}
 	engine, logStore, groupStore := newTestEngine(t, nil, remote)
 	ctx := context.Background()
 
@@ -959,6 +972,7 @@ func TestDeliverStreamKeepsRemoteConsumerWhenCoalescedBatchErrorFallsBackSuccess
 		batchErr: errors.New("coalesced route queue batch failure"),
 	}
 
+	remote.consumers = []*cluster.QueueConsumerInfo{remoteReader()}
 	engine, logStore, groupStore := newTestEngine(t, nil, remote)
 	ctx := context.Background()
 
@@ -1003,6 +1017,7 @@ func TestDeliverStreamDoesNotResendBatchWithUnknownOutcome(t *testing.T) {
 		batchErr: errors.Join(cluster.ErrBatchOutcomeUnknown, context.DeadlineExceeded),
 	}
 
+	remote.consumers = []*cluster.QueueConsumerInfo{remoteReader()}
 	engine, logStore, groupStore := newTestEngine(t, nil, remote)
 	ctx := context.Background()
 

@@ -31,6 +31,7 @@ const (
 	BrokerService_RouteQueueMessage_FullMethodName   = "/fluxmq.cluster.v1.BrokerService/RouteQueueMessage"
 	BrokerService_RouteQueueBatch_FullMethodName     = "/fluxmq.cluster.v1.BrokerService/RouteQueueBatch"
 	BrokerService_ForwardGroupOp_FullMethodName      = "/fluxmq.cluster.v1.BrokerService/ForwardGroupOp"
+	BrokerService_SettleQueueMessage_FullMethodName  = "/fluxmq.cluster.v1.BrokerService/SettleQueueMessage"
 	BrokerService_ForwardPublishBatch_FullMethodName = "/fluxmq.cluster.v1.BrokerService/ForwardPublishBatch"
 )
 
@@ -61,6 +62,9 @@ type BrokerServiceClient interface {
 	// Raft leader for the queue's replication group. The leader applies the
 	// operation through its coordinator so it goes through Raft consensus.
 	ForwardGroupOp(ctx context.Context, in *ForwardGroupOpRequest, opts ...grpc.CallOption) (*ForwardGroupOpResponse, error)
+	// SettleQueueMessage settles a queue message on the node that stores it, for
+	// a consumer that is connected to another node.
+	SettleQueueMessage(ctx context.Context, in *SettleQueueMessageRequest, opts ...grpc.CallOption) (*SettleQueueMessageResponse, error)
 	// ForwardPublishBatch forwards messages to a node for local fan-out.
 	// The receiving node matches its own local subscriptions and delivers.
 	// This replaces per-subscriber routing with per-node routing.
@@ -165,6 +169,16 @@ func (c *brokerServiceClient) ForwardGroupOp(ctx context.Context, in *ForwardGro
 	return out, nil
 }
 
+func (c *brokerServiceClient) SettleQueueMessage(ctx context.Context, in *SettleQueueMessageRequest, opts ...grpc.CallOption) (*SettleQueueMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleQueueMessageResponse)
+	err := c.cc.Invoke(ctx, BrokerService_SettleQueueMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *brokerServiceClient) ForwardPublishBatch(ctx context.Context, in *ForwardPublishBatchRequest, opts ...grpc.CallOption) (*ForwardPublishBatchResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ForwardPublishBatchResponse)
@@ -202,6 +216,9 @@ type BrokerServiceServer interface {
 	// Raft leader for the queue's replication group. The leader applies the
 	// operation through its coordinator so it goes through Raft consensus.
 	ForwardGroupOp(context.Context, *ForwardGroupOpRequest) (*ForwardGroupOpResponse, error)
+	// SettleQueueMessage settles a queue message on the node that stores it, for
+	// a consumer that is connected to another node.
+	SettleQueueMessage(context.Context, *SettleQueueMessageRequest) (*SettleQueueMessageResponse, error)
 	// ForwardPublishBatch forwards messages to a node for local fan-out.
 	// The receiving node matches its own local subscriptions and delivers.
 	// This replaces per-subscriber routing with per-node routing.
@@ -242,6 +259,9 @@ func (UnimplementedBrokerServiceServer) RouteQueueBatch(context.Context, *RouteQ
 }
 func (UnimplementedBrokerServiceServer) ForwardGroupOp(context.Context, *ForwardGroupOpRequest) (*ForwardGroupOpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForwardGroupOp not implemented")
+}
+func (UnimplementedBrokerServiceServer) SettleQueueMessage(context.Context, *SettleQueueMessageRequest) (*SettleQueueMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SettleQueueMessage not implemented")
 }
 func (UnimplementedBrokerServiceServer) ForwardPublishBatch(context.Context, *ForwardPublishBatchRequest) (*ForwardPublishBatchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForwardPublishBatch not implemented")
@@ -429,6 +449,24 @@ func _BrokerService_ForwardGroupOp_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BrokerService_SettleQueueMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleQueueMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BrokerServiceServer).SettleQueueMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BrokerService_SettleQueueMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BrokerServiceServer).SettleQueueMessage(ctx, req.(*SettleQueueMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _BrokerService_ForwardPublishBatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ForwardPublishBatchRequest)
 	if err := dec(in); err != nil {
@@ -489,6 +527,10 @@ var BrokerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ForwardGroupOp",
 			Handler:    _BrokerService_ForwardGroupOp_Handler,
+		},
+		{
+			MethodName: "SettleQueueMessage",
+			Handler:    _BrokerService_SettleQueueMessage_Handler,
 		},
 		{
 			MethodName: "ForwardPublishBatch",

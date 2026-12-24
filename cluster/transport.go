@@ -52,6 +52,10 @@ type QueueHandler interface {
 	// forwarded from a follower. This node is expected to be the Raft leader
 	// for the queue's group.
 	HandleForwardedGroupOp(ctx context.Context, queueName string, op *clusterv1.GroupOperation) error
+
+	// HandleQueueSettlement settles a message this node stores, for a consumer
+	// connected to another node.
+	HandleQueueSettlement(ctx context.Context, settlement *clusterv1.SettleQueueMessageRequest) error
 }
 
 // Transport handles inter-broker communication using Connect protocol.
@@ -418,17 +422,9 @@ func (t *Transport) FetchWill(ctx context.Context, req *FetchWillReq) (*FetchWil
 		}), nil
 	}
 
-	grpcWill := &clusterv1.WillMessage{
-		Topic:   will.Topic,
-		Payload: will.Payload,
-		Qos:     uint32(will.QoS),
-		Retain:  will.Retain,
-		Delay:   will.Delay,
-	}
-
 	return connect.NewResponse(&clusterv1.FetchWillResponse{
 		Found:   true,
-		Message: grpcWill,
+		Message: WillToProto(will),
 	}), nil
 }
 
@@ -607,6 +603,21 @@ func (t *Transport) ForwardGroupOp(ctx context.Context, req *ForwardGroupOpReq) 
 	return connect.NewResponse(&clusterv1.ForwardGroupOpResponse{
 		Success: true,
 	}), nil
+}
+
+// SettleQueueMessage implements BrokerServiceHandler.SettleQueueMessage.
+func (t *Transport) SettleQueueMessage(ctx context.Context, req *SettleQueueMessageReq) (*SettleQueueMessageResp, error) {
+	t.mu.RLock()
+	handler := t.queueHandler
+	t.mu.RUnlock()
+
+	if handler == nil {
+		return connect.NewResponse(&clusterv1.SettleQueueMessageResponse{Error: errNoQueueHandler}), nil
+	}
+	if err := handler.HandleQueueSettlement(ctx, req.Msg); err != nil {
+		return connect.NewResponse(&clusterv1.SettleQueueMessageResponse{Error: err.Error()}), nil
+	}
+	return connect.NewResponse(&clusterv1.SettleQueueMessageResponse{Success: true}), nil
 }
 
 // ForwardPublishBatch implements BrokerServiceHandler.ForwardPublishBatch.
@@ -1206,6 +1217,33 @@ func (t *Transport) SendForwardGroupOp(ctx context.Context, nodeID, queueName st
 
 		return nil
 	})
+}
+
+// SendSettleQueueMessage settles a message on the node that stores it.
+//
+// A refusal is the answer of a working peer, for example to a second ack of the
+// same message. It is not retried and does not count against the peer: clients
+// could otherwise open the circuit to a healthy node.
+func (t *Transport) SendSettleQueueMessage(ctx context.Context, nodeID string, settlement *clusterv1.SettleQueueMessageRequest) error {
+	var refused error
+	err := retryWithBreaker(ctx, t.breakers, nodeID, func() error {
+		client, err := t.GetPeerClient(nodeID)
+		if err != nil {
+			return err
+		}
+		resp, err := client.SettleQueueMessage(ctx, connect.NewRequest(settlement))
+		if err != nil {
+			return fmt.Errorf("connect call failed: %w", err)
+		}
+		if !resp.Msg.Success {
+			refused = fmt.Errorf("node %s refused the settlement: %s", nodeID, resp.Msg.Error)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return refused
 }
 
 // SendForwardPublishBatch sends a batch of topic-based forward publish messages to a peer node.

@@ -46,6 +46,7 @@ type DeliveryEngine struct {
 	batchSize         int
 	logger            *slog.Logger
 	onConsumerRemoved func(context.Context, string, string, []string)
+	onConsumersJoined func(ctx context.Context, queueName string)
 
 	schedule *deliveryQueue
 
@@ -200,18 +201,16 @@ func (e *DeliveryEngine) deliverQueueConfig(ctx context.Context, queueConfig *ty
 		return committed, true
 	}
 
+	if e.remote != nil && e.distributionMode == DistributionForward {
+		e.syncRemoteConsumers(ctx, queueConfig)
+	}
+
 	groups, err := e.groupStore.ListConsumerGroups(ctx, queueConfig.Name)
 	if err == nil {
 		for _, group := range groups {
 			if e.deliverToGroup(ctx, queueConfig, group, getPrimaryCommitted) {
 				delivered = true
 			}
-		}
-	}
-
-	if e.remote != nil && e.distributionMode == DistributionForward {
-		if e.deliverToRemoteConsumers(ctx, queueConfig) {
-			delivered = true
 		}
 	}
 
@@ -284,18 +283,19 @@ func (e *DeliveryEngine) deliverToGroup(ctx context.Context, config *types.Queue
 		if remoteTarget {
 			deliveries := make([]cluster.QueueDelivery, 0, len(msgs))
 			for _, msg := range msgs {
-				deliveries = append(deliveries, cluster.QueueDelivery{
-					ClientID: consumerInfo.ClientID,
-					Message: createRoutedQueueMessage(
-						msg,
-						group.ID,
-						config.Name,
-						group.Mode == types.GroupModeStream,
-						workCommitted,
-						hasWorkCommitted,
-						config.PrimaryGroup,
-					),
-				})
+				routed := createRoutedQueueMessage(
+					msg,
+					group.ID,
+					config.Name,
+					group.Mode == types.GroupModeStream,
+					workCommitted,
+					hasWorkCommitted,
+					config.PrimaryGroup,
+				)
+				if settledAtOrigin(config, group) {
+					routed.BrokerMeta.Queue.Offset = originOffset(e.localNodeID, msg.BrokerMeta.Queue.Offset)
+				}
+				deliveries = append(deliveries, cluster.QueueDelivery{ClientID: consumerInfo.ClientID, Message: routed})
 			}
 			releaseDeliverySources(msgs)
 			if err := e.routeRemoteBatch(ctx, consumerInfo.ProxyNodeID, deliveries); err != nil {
@@ -368,107 +368,120 @@ func (e *DeliveryEngine) deliverToGroup(ctx context.Context, config *types.Queue
 	return delivered
 }
 
-func (e *DeliveryEngine) deliverToRemoteConsumers(ctx context.Context, config *types.QueueConfig) bool {
+// remoteMembers holds the consumers a group has on other nodes, by consumer ID.
+type remoteMembers map[string]*cluster.QueueConsumerInfo
+
+// syncRemoteConsumers registers the consumers of other nodes in the groups of
+// this node, and removes those that left. A group must know every consumer it
+// delivers to: what an unknown consumer holds counts as abandoned, and goes to
+// the next consumer at once.
+func (e *DeliveryEngine) syncRemoteConsumers(ctx context.Context, config *types.QueueConfig) {
 	consumers, err := e.remote.ListQueueConsumers(ctx, config.Name)
 	if err != nil {
 		e.logger.Debug("failed to list cluster consumers",
 			slog.String("queue", config.Name),
 			slog.String("error", err.Error()))
-		return false
+		return
 	}
 
-	consumersByGroup := make(map[string][]*cluster.QueueConsumerInfo)
+	remote := make(map[string]remoteMembers)
 	for _, c := range consumers {
 		if c.ProxyNodeID == e.localNodeID {
 			continue
 		}
-		consumersByGroup[c.GroupID] = append(consumersByGroup[c.GroupID], c)
+		if remote[c.GroupID] == nil {
+			remote[c.GroupID] = make(remoteMembers)
+		}
+		remote[c.GroupID][c.ConsumerID] = c
+	}
+	joined := false
+	for groupID, members := range remote {
+		if e.joinRemoteConsumers(ctx, config.Name, groupID, members) {
+			joined = true
+		}
+	}
+	if joined && e.onConsumersJoined != nil {
+		e.onConsumersJoined(ctx, config.Name)
 	}
 
-	delivered := false
-	for groupID, groupConsumers := range consumersByGroup {
-		mode := types.GroupModeQueue
-		if groupConsumers[0].Mode != "" {
-			mode = types.ConsumerGroupMode(groupConsumers[0].Mode)
+	// The nodes of a replicated queue share its groups. A consumer that has
+	// just joined on another node may not be in the directory yet.
+	if !config.Replication.Enabled {
+		e.dropDepartedConsumers(ctx, config.Name, remote)
+	}
+}
+
+func (e *DeliveryEngine) joinRemoteConsumers(ctx context.Context, queueName, groupID string, members remoteMembers) bool {
+	// Members agree on the pattern and the mode: the pattern is part of the
+	// group ID, and a group refuses a consumer with another mode.
+	var pattern string
+	mode := types.GroupModeQueue
+	for _, c := range members {
+		pattern = c.Pattern
+		if c.Mode != "" {
+			mode = types.ConsumerGroupMode(c.Mode)
 		}
-		group, err := e.consumerManager.GetOrCreateGroup(ctx, config.Name, groupID, groupConsumers[0].Pattern, mode, true)
-		if err != nil {
+		break
+	}
+	group, err := e.consumerManager.GetOrCreateGroup(ctx, queueName, groupID, pattern, mode, true)
+	if err != nil {
+		return false
+	}
+
+	joined := false
+	for _, c := range members {
+		known, ok := group.GetConsumer(c.ConsumerID)
+		// A consumer registered here has moved, and which way is not known: the
+		// directory may be behind. Its registration here ends with its session.
+		if ok && (known.ProxyNodeID == c.ProxyNodeID || !e.isRemoteConsumer(&known)) {
 			continue
 		}
+		if err := e.consumerManager.RegisterConsumer(ctx, queueName, groupID, c.ConsumerID, c.ClientID, c.ProxyNodeID); err != nil {
+			e.logger.Warn("failed to register the consumer of another node",
+				slog.String("queue", queueName),
+				slog.String("group", groupID),
+				slog.String("consumer", c.ConsumerID),
+				slog.String("error", err.Error()))
+			continue
+		}
+		joined = true
+	}
+	return joined
+}
 
-		var workCommitted uint64
-		var hasWorkCommitted bool
-		if group.Mode == types.GroupModeStream && config.PrimaryGroup != "" {
-			patternGroupID := corebroker.EffectiveConsumerGroupID(config.PrimaryGroup, group.Pattern)
-			if committed, err := e.consumerManager.GetCommittedOffset(ctx, config.Name, patternGroupID); err == nil {
-				workCommitted = committed
-				hasWorkCommitted = true
+func (e *DeliveryEngine) dropDepartedConsumers(ctx context.Context, queueName string, remote map[string]remoteMembers) {
+	groups, err := e.groupStore.ListConsumerGroups(ctx, queueName)
+	if err != nil {
+		return
+	}
+	for _, group := range groups {
+		var departed []string
+		group.ForEachConsumer(func(id string, info *types.ConsumerInfo) bool {
+			if e.isRemoteConsumer(info) && remote[group.ID][id] == nil {
+				departed = append(departed, id)
+			}
+			return true
+		})
+		for _, id := range departed {
+			if err := e.consumerManager.UnregisterConsumer(ctx, queueName, group.ID, id); err != nil {
+				e.logger.Warn("failed to remove the consumer of another node",
+					slog.String("queue", queueName),
+					slog.String("group", group.ID),
+					slog.String("consumer", id),
+					slog.String("error", err.Error()))
 			}
 		}
-
-		for _, consumerInfo := range groupConsumers {
-			outcome, err := e.stateMachine.Consume(ctx, ConsumeCommand{
-				QueueName:  config.Name,
-				GroupID:    groupID,
-				ConsumerID: consumerInfo.ConsumerID,
-				Filter:     group.Pattern,
-				Limit:      e.batchSize,
-			})
-			if err != nil {
-				releaseDeliverySources(outcome.Messages)
-				continue
-			}
-			msgs := outcome.Messages
-			nextCursor := outcome.NextOffset
-
-			if len(msgs) == 0 {
-				continue
-			}
-
-			deliveries := make([]cluster.QueueDelivery, 0, len(msgs))
-			for _, msg := range msgs {
-				deliveries = append(deliveries, cluster.QueueDelivery{
-					ClientID: consumerInfo.ClientID,
-					Message: createRoutedQueueMessage(
-						msg,
-						groupID,
-						config.Name,
-						group.Mode == types.GroupModeStream,
-						workCommitted,
-						hasWorkCommitted,
-						config.PrimaryGroup,
-					),
-				})
-			}
-			lastOffset := msgs[len(msgs)-1].BrokerMeta.Queue.Offset
-			releaseDeliverySources(msgs)
-
-			if err := e.routeRemoteBatch(ctx, consumerInfo.ProxyNodeID, deliveries); err != nil {
-				e.logger.Warn("remote queue message delivery failed",
-					slog.String("client", consumerInfo.ClientID),
-					slog.String("node", consumerInfo.ProxyNodeID),
-					slog.String("queue", config.Name),
-					slog.String("error", err.Error()))
-				if corebroker.IsErrClientNotConnected(err) {
-					e.unregisterConsumer(ctx, config.Name, groupID, consumerInfo.ConsumerID, err)
-				}
-				continue
-			}
-
-			if outcome.CommitRequired {
-				e.commitStreamCursor(ctx, config.Name, groupID, nextCursor)
-			}
-			delivered = true
-			e.logger.Debug("routed queue message batch to remote consumer",
-				slog.String("client", consumerInfo.ClientID),
-				slog.String("node", consumerInfo.ProxyNodeID),
-				slog.String("queue", config.Name),
-				slog.Int("batch_size", len(deliveries)),
-				slog.Uint64("last_offset", lastOffset))
+		if len(departed) > 0 && e.onConsumerRemoved != nil {
+			e.onConsumerRemoved(ctx, queueName, group.ID, departed)
 		}
 	}
+}
 
-	return delivered
+// settledAtOrigin reports whether only this node can settle what the group
+// delivers. Any node settles a replicated queue, and a stream consumer names
+// positions in the log.
+func settledAtOrigin(config *types.QueueConfig, group *types.ConsumerGroup) bool {
+	return group.Mode != types.GroupModeStream && !config.Replication.Enabled
 }
 
 func (e *DeliveryEngine) isRemoteConsumer(consumerInfo *types.ConsumerInfo) bool {

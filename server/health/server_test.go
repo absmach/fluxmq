@@ -113,6 +113,10 @@ func (m *mockCluster) ForwardQueuePublish(ctx context.Context, nodeID string, ms
 func (m *mockCluster) ForwardGroupOp(ctx context.Context, nodeID, queueName string, op *clusterv1.GroupOperation) error {
 	return nil
 }
+
+func (m *mockCluster) SettleQueueMessage(_ context.Context, _ string, _ *clusterv1.SettleQueueMessageRequest) error {
+	return nil
+}
 func (m *mockCluster) Retained() storage.RetainedStore { return nil }
 func (m *mockCluster) Wills() storage.WillStore        { return nil }
 func (m *mockCluster) RoutePublish(ctx context.Context, msg *message.Envelope) error {

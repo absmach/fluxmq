@@ -361,14 +361,7 @@ func (h *WillStore) fetchRemoteWill(ctx context.Context, clientID, nodeID string
 		return nil, nil
 	}
 
-	// Convert grpc.WillMessage to storage.WillMessage
-	will := &storage.WillMessage{
-		Topic:   grpcWill.Topic,
-		Payload: grpcWill.Payload,
-		QoS:     byte(grpcWill.Qos),
-		Retain:  grpcWill.Retain,
-		Delay:   grpcWill.Delay,
-	}
+	will := WillFromProto(clientID, grpcWill)
 
 	// Cache fetched will locally for future access
 	if err := h.localStore.Set(ctx, clientID, will); err != nil {
