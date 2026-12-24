@@ -782,11 +782,16 @@ func (x *QueuedMessage) GetEnvelope() []byte {
 }
 
 type Subscription struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Filter        string                 `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
-	Qos           uint32                 `protobuf:"varint,2,opt,name=qos,proto3" json:"qos,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Filter            string                 `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
+	Qos               uint32                 `protobuf:"varint,2,opt,name=qos,proto3" json:"qos,omitempty"`
+	NoLocal           bool                   `protobuf:"varint,3,opt,name=no_local,json=noLocal,proto3" json:"no_local,omitempty"`
+	RetainAsPublished bool                   `protobuf:"varint,4,opt,name=retain_as_published,json=retainAsPublished,proto3" json:"retain_as_published,omitempty"`
+	RetainHandling    uint32                 `protobuf:"varint,5,opt,name=retain_handling,json=retainHandling,proto3" json:"retain_handling,omitempty"`
+	ConsumerGroup     string                 `protobuf:"bytes,6,opt,name=consumer_group,json=consumerGroup,proto3" json:"consumer_group,omitempty"`
+	ShareName         string                 `protobuf:"bytes,7,opt,name=share_name,json=shareName,proto3" json:"share_name,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Subscription) Reset() {
@@ -833,6 +838,41 @@ func (x *Subscription) GetQos() uint32 {
 	return 0
 }
 
+func (x *Subscription) GetNoLocal() bool {
+	if x != nil {
+		return x.NoLocal
+	}
+	return false
+}
+
+func (x *Subscription) GetRetainAsPublished() bool {
+	if x != nil {
+		return x.RetainAsPublished
+	}
+	return false
+}
+
+func (x *Subscription) GetRetainHandling() uint32 {
+	if x != nil {
+		return x.RetainHandling
+	}
+	return 0
+}
+
+func (x *Subscription) GetConsumerGroup() string {
+	if x != nil {
+		return x.ConsumerGroup
+	}
+	return ""
+}
+
+func (x *Subscription) GetShareName() string {
+	if x != nil {
+		return x.ShareName
+	}
+	return ""
+}
+
 type WillMessage struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Topic          string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
@@ -841,6 +881,8 @@ type WillMessage struct {
 	Retain         bool                   `protobuf:"varint,4,opt,name=retain,proto3" json:"retain,omitempty"`
 	Delay          uint32                 `protobuf:"varint,5,opt,name=delay,proto3" json:"delay,omitempty"`
 	DisconnectTime int64                  `protobuf:"varint,6,opt,name=disconnect_time,json=disconnectTime,proto3" json:"disconnect_time,omitempty"`
+	Expiry         uint32                 `protobuf:"varint,7,opt,name=expiry,proto3" json:"expiry,omitempty"`
+	Properties     map[string]string      `protobuf:"bytes,8,rep,name=properties,proto3" json:"properties,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -915,6 +957,20 @@ func (x *WillMessage) GetDisconnectTime() int64 {
 		return x.DisconnectTime
 	}
 	return 0
+}
+
+func (x *WillMessage) GetExpiry() uint32 {
+	if x != nil {
+		return x.Expiry
+	}
+	return 0
+}
+
+func (x *WillMessage) GetProperties() map[string]string {
+	if x != nil {
+		return x.Properties
+	}
+	return nil
 }
 
 type FetchRetainedRequest struct {
@@ -3098,17 +3154,30 @@ const file_cluster_v1_broker_proto_rawDesc = "" +
 	"properties\"~\n" +
 	"\rQueuedMessage\x12\x1c\n" +
 	"\ttimestamp\x18\x05 \x01(\x03R\ttimestamp\x12\x1a\n" +
-	"\benvelope\x18\x06 \x01(\fR\benvelopeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x05topicR\apayloadR\x03qosR\x06retain\"8\n" +
+	"\benvelope\x18\x06 \x01(\fR\benvelopeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x05topicR\apayloadR\x03qosR\x06retain\"\xf2\x01\n" +
 	"\fSubscription\x12\x16\n" +
 	"\x06filter\x18\x01 \x01(\tR\x06filter\x12\x10\n" +
-	"\x03qos\x18\x02 \x01(\rR\x03qos\"\xa6\x01\n" +
+	"\x03qos\x18\x02 \x01(\rR\x03qos\x12\x19\n" +
+	"\bno_local\x18\x03 \x01(\bR\anoLocal\x12.\n" +
+	"\x13retain_as_published\x18\x04 \x01(\bR\x11retainAsPublished\x12'\n" +
+	"\x0fretain_handling\x18\x05 \x01(\rR\x0eretainHandling\x12%\n" +
+	"\x0econsumer_group\x18\x06 \x01(\tR\rconsumerGroup\x12\x1d\n" +
+	"\n" +
+	"share_name\x18\a \x01(\tR\tshareName\"\xcd\x02\n" +
 	"\vWillMessage\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x18\n" +
 	"\apayload\x18\x02 \x01(\fR\apayload\x12\x10\n" +
 	"\x03qos\x18\x03 \x01(\rR\x03qos\x12\x16\n" +
 	"\x06retain\x18\x04 \x01(\bR\x06retain\x12\x14\n" +
 	"\x05delay\x18\x05 \x01(\rR\x05delay\x12'\n" +
-	"\x0fdisconnect_time\x18\x06 \x01(\x03R\x0edisconnectTime\",\n" +
+	"\x0fdisconnect_time\x18\x06 \x01(\x03R\x0edisconnectTime\x12\x16\n" +
+	"\x06expiry\x18\a \x01(\rR\x06expiry\x12N\n" +
+	"\n" +
+	"properties\x18\b \x03(\v2..fluxmq.cluster.v1.WillMessage.PropertiesEntryR\n" +
+	"properties\x1a=\n" +
+	"\x0fPropertiesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\",\n" +
 	"\x14FetchRetainedRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\"\x81\x01\n" +
 	"\x15FetchRetainedResponse\x12\x14\n" +
@@ -3292,7 +3361,7 @@ func file_cluster_v1_broker_proto_rawDescGZIP() []byte {
 }
 
 var file_cluster_v1_broker_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_cluster_v1_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_cluster_v1_broker_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_cluster_v1_broker_proto_goTypes = []any{
 	(TakeoverFailureReason)(0),          // 0: fluxmq.cluster.v1.TakeoverFailureReason
 	(*PublishRequest)(nil),              // 1: fluxmq.cluster.v1.PublishRequest
@@ -3342,7 +3411,8 @@ var file_cluster_v1_broker_proto_goTypes = []any{
 	(*ForwardPublishBatchRequest)(nil),  // 45: fluxmq.cluster.v1.ForwardPublishBatchRequest
 	(*ForwardPublishBatchError)(nil),    // 46: fluxmq.cluster.v1.ForwardPublishBatchError
 	(*ForwardPublishBatchResponse)(nil), // 47: fluxmq.cluster.v1.ForwardPublishBatchResponse
-	(*timestamppb.Timestamp)(nil),       // 48: google.protobuf.Timestamp
+	nil,                                 // 48: fluxmq.cluster.v1.WillMessage.PropertiesEntry
+	(*timestamppb.Timestamp)(nil),       // 49: google.protobuf.Timestamp
 }
 var file_cluster_v1_broker_proto_depIdxs = []int32{
 	1,  // 0: fluxmq.cluster.v1.PublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.PublishRequest
@@ -3354,62 +3424,63 @@ var file_cluster_v1_broker_proto_depIdxs = []int32{
 	11, // 6: fluxmq.cluster.v1.SessionState.queued_messages:type_name -> fluxmq.cluster.v1.QueuedMessage
 	12, // 7: fluxmq.cluster.v1.SessionState.subscriptions:type_name -> fluxmq.cluster.v1.Subscription
 	13, // 8: fluxmq.cluster.v1.SessionState.will:type_name -> fluxmq.cluster.v1.WillMessage
-	16, // 9: fluxmq.cluster.v1.FetchRetainedResponse.message:type_name -> fluxmq.cluster.v1.RetainedMessage
-	13, // 10: fluxmq.cluster.v1.FetchWillResponse.message:type_name -> fluxmq.cluster.v1.WillMessage
-	21, // 11: fluxmq.cluster.v1.RouteQueueBatchRequest.messages:type_name -> fluxmq.cluster.v1.RouteQueueMessageRequest
-	24, // 12: fluxmq.cluster.v1.RouteQueueBatchResponse.failures:type_name -> fluxmq.cluster.v1.RouteQueueBatchError
-	27, // 13: fluxmq.cluster.v1.ForwardGroupOpRequest.operation:type_name -> fluxmq.cluster.v1.GroupOperation
-	48, // 14: fluxmq.cluster.v1.GroupOperation.timestamp:type_name -> google.protobuf.Timestamp
-	28, // 15: fluxmq.cluster.v1.GroupOperation.create_group:type_name -> fluxmq.cluster.v1.CreateGroupOp
-	29, // 16: fluxmq.cluster.v1.GroupOperation.update_group:type_name -> fluxmq.cluster.v1.UpdateGroupOp
-	30, // 17: fluxmq.cluster.v1.GroupOperation.delete_group:type_name -> fluxmq.cluster.v1.DeleteGroupOp
-	31, // 18: fluxmq.cluster.v1.GroupOperation.update_cursor:type_name -> fluxmq.cluster.v1.UpdateCursorOp
-	32, // 19: fluxmq.cluster.v1.GroupOperation.update_committed:type_name -> fluxmq.cluster.v1.UpdateCommittedOp
-	33, // 20: fluxmq.cluster.v1.GroupOperation.add_pending:type_name -> fluxmq.cluster.v1.AddPendingOp
-	34, // 21: fluxmq.cluster.v1.GroupOperation.remove_pending:type_name -> fluxmq.cluster.v1.RemovePendingOp
-	35, // 22: fluxmq.cluster.v1.GroupOperation.transfer_pending:type_name -> fluxmq.cluster.v1.TransferPendingOp
-	36, // 23: fluxmq.cluster.v1.GroupOperation.register_consumer:type_name -> fluxmq.cluster.v1.RegisterConsumerOp
-	37, // 24: fluxmq.cluster.v1.GroupOperation.unregister_consumer:type_name -> fluxmq.cluster.v1.UnregisterConsumerOp
-	38, // 25: fluxmq.cluster.v1.GroupOperation.requeue_pending:type_name -> fluxmq.cluster.v1.RequeuePendingOp
-	39, // 26: fluxmq.cluster.v1.CreateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
-	39, // 27: fluxmq.cluster.v1.UpdateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
-	41, // 28: fluxmq.cluster.v1.AddPendingOp.entry:type_name -> fluxmq.cluster.v1.PendingEntryState
-	42, // 29: fluxmq.cluster.v1.RegisterConsumerOp.consumer:type_name -> fluxmq.cluster.v1.ConsumerState
-	40, // 30: fluxmq.cluster.v1.ConsumerGroupState.cursor:type_name -> fluxmq.cluster.v1.QueueCursorState
-	41, // 31: fluxmq.cluster.v1.ConsumerGroupState.pending:type_name -> fluxmq.cluster.v1.PendingEntryState
-	42, // 32: fluxmq.cluster.v1.ConsumerGroupState.consumers:type_name -> fluxmq.cluster.v1.ConsumerState
-	48, // 33: fluxmq.cluster.v1.ConsumerGroupState.created_at:type_name -> google.protobuf.Timestamp
-	48, // 34: fluxmq.cluster.v1.ConsumerGroupState.updated_at:type_name -> google.protobuf.Timestamp
-	48, // 35: fluxmq.cluster.v1.PendingEntryState.claimed_at:type_name -> google.protobuf.Timestamp
-	48, // 36: fluxmq.cluster.v1.ConsumerState.registered_at:type_name -> google.protobuf.Timestamp
-	48, // 37: fluxmq.cluster.v1.ConsumerState.last_heartbeat:type_name -> google.protobuf.Timestamp
-	44, // 38: fluxmq.cluster.v1.ForwardPublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.ForwardPublishRequest
-	46, // 39: fluxmq.cluster.v1.ForwardPublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.ForwardPublishBatchError
-	1,  // 40: fluxmq.cluster.v1.BrokerService.RoutePublish:input_type -> fluxmq.cluster.v1.PublishRequest
-	3,  // 41: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:input_type -> fluxmq.cluster.v1.PublishBatchRequest
-	6,  // 42: fluxmq.cluster.v1.BrokerService.TakeoverSession:input_type -> fluxmq.cluster.v1.TakeoverRequest
-	14, // 43: fluxmq.cluster.v1.BrokerService.FetchRetained:input_type -> fluxmq.cluster.v1.FetchRetainedRequest
-	17, // 44: fluxmq.cluster.v1.BrokerService.FetchWill:input_type -> fluxmq.cluster.v1.FetchWillRequest
-	19, // 45: fluxmq.cluster.v1.BrokerService.EnqueueRemote:input_type -> fluxmq.cluster.v1.EnqueueRemoteRequest
-	21, // 46: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:input_type -> fluxmq.cluster.v1.RouteQueueMessageRequest
-	23, // 47: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:input_type -> fluxmq.cluster.v1.RouteQueueBatchRequest
-	26, // 48: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:input_type -> fluxmq.cluster.v1.ForwardGroupOpRequest
-	45, // 49: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:input_type -> fluxmq.cluster.v1.ForwardPublishBatchRequest
-	2,  // 50: fluxmq.cluster.v1.BrokerService.RoutePublish:output_type -> fluxmq.cluster.v1.PublishResponse
-	5,  // 51: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:output_type -> fluxmq.cluster.v1.PublishBatchResponse
-	8,  // 52: fluxmq.cluster.v1.BrokerService.TakeoverSession:output_type -> fluxmq.cluster.v1.TakeoverResponse
-	15, // 53: fluxmq.cluster.v1.BrokerService.FetchRetained:output_type -> fluxmq.cluster.v1.FetchRetainedResponse
-	18, // 54: fluxmq.cluster.v1.BrokerService.FetchWill:output_type -> fluxmq.cluster.v1.FetchWillResponse
-	20, // 55: fluxmq.cluster.v1.BrokerService.EnqueueRemote:output_type -> fluxmq.cluster.v1.EnqueueRemoteResponse
-	22, // 56: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:output_type -> fluxmq.cluster.v1.RouteQueueMessageResponse
-	25, // 57: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:output_type -> fluxmq.cluster.v1.RouteQueueBatchResponse
-	43, // 58: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:output_type -> fluxmq.cluster.v1.ForwardGroupOpResponse
-	47, // 59: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:output_type -> fluxmq.cluster.v1.ForwardPublishBatchResponse
-	50, // [50:60] is the sub-list for method output_type
-	40, // [40:50] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	48, // 9: fluxmq.cluster.v1.WillMessage.properties:type_name -> fluxmq.cluster.v1.WillMessage.PropertiesEntry
+	16, // 10: fluxmq.cluster.v1.FetchRetainedResponse.message:type_name -> fluxmq.cluster.v1.RetainedMessage
+	13, // 11: fluxmq.cluster.v1.FetchWillResponse.message:type_name -> fluxmq.cluster.v1.WillMessage
+	21, // 12: fluxmq.cluster.v1.RouteQueueBatchRequest.messages:type_name -> fluxmq.cluster.v1.RouteQueueMessageRequest
+	24, // 13: fluxmq.cluster.v1.RouteQueueBatchResponse.failures:type_name -> fluxmq.cluster.v1.RouteQueueBatchError
+	27, // 14: fluxmq.cluster.v1.ForwardGroupOpRequest.operation:type_name -> fluxmq.cluster.v1.GroupOperation
+	49, // 15: fluxmq.cluster.v1.GroupOperation.timestamp:type_name -> google.protobuf.Timestamp
+	28, // 16: fluxmq.cluster.v1.GroupOperation.create_group:type_name -> fluxmq.cluster.v1.CreateGroupOp
+	29, // 17: fluxmq.cluster.v1.GroupOperation.update_group:type_name -> fluxmq.cluster.v1.UpdateGroupOp
+	30, // 18: fluxmq.cluster.v1.GroupOperation.delete_group:type_name -> fluxmq.cluster.v1.DeleteGroupOp
+	31, // 19: fluxmq.cluster.v1.GroupOperation.update_cursor:type_name -> fluxmq.cluster.v1.UpdateCursorOp
+	32, // 20: fluxmq.cluster.v1.GroupOperation.update_committed:type_name -> fluxmq.cluster.v1.UpdateCommittedOp
+	33, // 21: fluxmq.cluster.v1.GroupOperation.add_pending:type_name -> fluxmq.cluster.v1.AddPendingOp
+	34, // 22: fluxmq.cluster.v1.GroupOperation.remove_pending:type_name -> fluxmq.cluster.v1.RemovePendingOp
+	35, // 23: fluxmq.cluster.v1.GroupOperation.transfer_pending:type_name -> fluxmq.cluster.v1.TransferPendingOp
+	36, // 24: fluxmq.cluster.v1.GroupOperation.register_consumer:type_name -> fluxmq.cluster.v1.RegisterConsumerOp
+	37, // 25: fluxmq.cluster.v1.GroupOperation.unregister_consumer:type_name -> fluxmq.cluster.v1.UnregisterConsumerOp
+	38, // 26: fluxmq.cluster.v1.GroupOperation.requeue_pending:type_name -> fluxmq.cluster.v1.RequeuePendingOp
+	39, // 27: fluxmq.cluster.v1.CreateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
+	39, // 28: fluxmq.cluster.v1.UpdateGroupOp.group:type_name -> fluxmq.cluster.v1.ConsumerGroupState
+	41, // 29: fluxmq.cluster.v1.AddPendingOp.entry:type_name -> fluxmq.cluster.v1.PendingEntryState
+	42, // 30: fluxmq.cluster.v1.RegisterConsumerOp.consumer:type_name -> fluxmq.cluster.v1.ConsumerState
+	40, // 31: fluxmq.cluster.v1.ConsumerGroupState.cursor:type_name -> fluxmq.cluster.v1.QueueCursorState
+	41, // 32: fluxmq.cluster.v1.ConsumerGroupState.pending:type_name -> fluxmq.cluster.v1.PendingEntryState
+	42, // 33: fluxmq.cluster.v1.ConsumerGroupState.consumers:type_name -> fluxmq.cluster.v1.ConsumerState
+	49, // 34: fluxmq.cluster.v1.ConsumerGroupState.created_at:type_name -> google.protobuf.Timestamp
+	49, // 35: fluxmq.cluster.v1.ConsumerGroupState.updated_at:type_name -> google.protobuf.Timestamp
+	49, // 36: fluxmq.cluster.v1.PendingEntryState.claimed_at:type_name -> google.protobuf.Timestamp
+	49, // 37: fluxmq.cluster.v1.ConsumerState.registered_at:type_name -> google.protobuf.Timestamp
+	49, // 38: fluxmq.cluster.v1.ConsumerState.last_heartbeat:type_name -> google.protobuf.Timestamp
+	44, // 39: fluxmq.cluster.v1.ForwardPublishBatchRequest.messages:type_name -> fluxmq.cluster.v1.ForwardPublishRequest
+	46, // 40: fluxmq.cluster.v1.ForwardPublishBatchResponse.failures:type_name -> fluxmq.cluster.v1.ForwardPublishBatchError
+	1,  // 41: fluxmq.cluster.v1.BrokerService.RoutePublish:input_type -> fluxmq.cluster.v1.PublishRequest
+	3,  // 42: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:input_type -> fluxmq.cluster.v1.PublishBatchRequest
+	6,  // 43: fluxmq.cluster.v1.BrokerService.TakeoverSession:input_type -> fluxmq.cluster.v1.TakeoverRequest
+	14, // 44: fluxmq.cluster.v1.BrokerService.FetchRetained:input_type -> fluxmq.cluster.v1.FetchRetainedRequest
+	17, // 45: fluxmq.cluster.v1.BrokerService.FetchWill:input_type -> fluxmq.cluster.v1.FetchWillRequest
+	19, // 46: fluxmq.cluster.v1.BrokerService.EnqueueRemote:input_type -> fluxmq.cluster.v1.EnqueueRemoteRequest
+	21, // 47: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:input_type -> fluxmq.cluster.v1.RouteQueueMessageRequest
+	23, // 48: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:input_type -> fluxmq.cluster.v1.RouteQueueBatchRequest
+	26, // 49: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:input_type -> fluxmq.cluster.v1.ForwardGroupOpRequest
+	45, // 50: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:input_type -> fluxmq.cluster.v1.ForwardPublishBatchRequest
+	2,  // 51: fluxmq.cluster.v1.BrokerService.RoutePublish:output_type -> fluxmq.cluster.v1.PublishResponse
+	5,  // 52: fluxmq.cluster.v1.BrokerService.RoutePublishBatch:output_type -> fluxmq.cluster.v1.PublishBatchResponse
+	8,  // 53: fluxmq.cluster.v1.BrokerService.TakeoverSession:output_type -> fluxmq.cluster.v1.TakeoverResponse
+	15, // 54: fluxmq.cluster.v1.BrokerService.FetchRetained:output_type -> fluxmq.cluster.v1.FetchRetainedResponse
+	18, // 55: fluxmq.cluster.v1.BrokerService.FetchWill:output_type -> fluxmq.cluster.v1.FetchWillResponse
+	20, // 56: fluxmq.cluster.v1.BrokerService.EnqueueRemote:output_type -> fluxmq.cluster.v1.EnqueueRemoteResponse
+	22, // 57: fluxmq.cluster.v1.BrokerService.RouteQueueMessage:output_type -> fluxmq.cluster.v1.RouteQueueMessageResponse
+	25, // 58: fluxmq.cluster.v1.BrokerService.RouteQueueBatch:output_type -> fluxmq.cluster.v1.RouteQueueBatchResponse
+	43, // 59: fluxmq.cluster.v1.BrokerService.ForwardGroupOp:output_type -> fluxmq.cluster.v1.ForwardGroupOpResponse
+	47, // 60: fluxmq.cluster.v1.BrokerService.ForwardPublishBatch:output_type -> fluxmq.cluster.v1.ForwardPublishBatchResponse
+	51, // [51:61] is the sub-list for method output_type
+	41, // [41:51] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_cluster_v1_broker_proto_init() }
@@ -3436,7 +3507,7 @@ func file_cluster_v1_broker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cluster_v1_broker_proto_rawDesc), len(file_cluster_v1_broker_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   47,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
