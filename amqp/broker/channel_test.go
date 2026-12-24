@@ -118,6 +118,14 @@ func (m *mockChannelQueueManager) CreateQueue(_ context.Context, cfg qtypes.Queu
 	return m.createQueueErr
 }
 
+func (m *mockChannelQueueManager) DeleteQueue(context.Context, string) error { return nil }
+
+func (m *mockChannelQueueManager) PurgeQueue(context.Context, string) (uint64, error) { return 0, nil }
+
+func (m *mockChannelQueueManager) QueueUsage(context.Context, string) (qtypes.QueueUsage, error) {
+	return qtypes.QueueUsage{}, nil
+}
+
 func (m *mockChannelQueueManager) GetQueue(context.Context, string) (*qtypes.QueueConfig, error) {
 	return m.queueCfg, m.getQueueErr
 }

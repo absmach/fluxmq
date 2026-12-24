@@ -25,6 +25,12 @@ type QueueCursor struct {
 	Committed uint64 // Oldest unacknowledged offset (safe truncation point)
 }
 
+// QueueUsage tells how far a queue is in use.
+type QueueUsage struct {
+	Ready     uint64 // messages that at least one group has yet to receive
+	Consumers int    // consumers on all nodes
+}
+
 // ConsumerInfo represents a consumer within a consumer group.
 type ConsumerInfo struct {
 	ID            string    // Consumer identifier (usually client ID)

@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ type channelQueueManager interface {
 	corebroker.QueueStreamOps
 	CreateQueue(ctx context.Context, config qtypes.QueueConfig) error
 	GetQueue(ctx context.Context, queueName string) (*qtypes.QueueConfig, error)
+	DeleteQueue(ctx context.Context, queueName string) error
 }
 
 // durableStreamQueuePublisher is intentionally separate from the general
@@ -39,6 +42,14 @@ type channelQueueManager interface {
 // the concrete manager can target and durably sync one exact stream.
 type durableStreamQueuePublisher interface {
 	PublishToDurableStream(ctx context.Context, queueName string, msg *message.Envelope) error
+}
+
+// queueMaintainer empties queues and tells how far they are in use. It is
+// separate from the general queue-manager interface, which is a stable contract
+// that existing implementations must keep satisfying.
+type queueMaintainer interface {
+	PurgeQueue(ctx context.Context, queueName string) (uint64, error)
+	QueueUsage(ctx context.Context, queueName string) (qtypes.QueueUsage, error)
 }
 
 // IsAMQP091Client checks if a client ID belongs to an AMQP 0.9.1 client.
@@ -438,6 +449,21 @@ func (b *Broker) CancelConsumers(queueName, groupID string, clientIDs []string) 
 		}
 		val.(*Connection).cancelConsumerByQueue(queueName, groupID)
 	}
+}
+
+// cancelQueueConsumers ends every consumer of a queue on this node, and tells
+// its client with a basic.cancel.
+func (b *Broker) cancelQueueConsumers(ctx context.Context, queueName string) {
+	b.connections.Range(func(_, val any) bool {
+		conn := val.(*Connection)
+		conn.channelsMu.RLock()
+		channels := slices.Collect(maps.Values(conn.channels))
+		conn.channelsMu.RUnlock()
+		for _, ch := range channels {
+			ch.cancelQueueConsumers(ctx, queueName)
+		}
+		return true
+	})
 }
 
 // Close gracefully shuts down the broker.

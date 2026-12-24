@@ -1372,14 +1372,7 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 			return ch.sendChannelClose(codec.NotFound,
 				"queue not found", codec.ClassQueue, codec.MethodQueueDeclare)
 		}
-		if !m.NoWait {
-			return ch.conn.writeMethod(ch.id, &codec.QueueDeclareOk{
-				Queue:         m.Queue,
-				MessageCount:  0,
-				ConsumerCount: 0,
-			})
-		}
-		return nil
+		return ch.answerQueueDeclare(m)
 	}
 
 	if m.Queue == "" {
@@ -1456,14 +1449,7 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 	// Auto-bind queue to default exchange with routing key = queue name
 	ch.bind(binding{queue: m.Queue, routingKey: m.Queue})
 
-	if !m.NoWait {
-		return ch.conn.writeMethod(ch.id, &codec.QueueDeclareOk{
-			Queue:         m.Queue,
-			MessageCount:  0,
-			ConsumerCount: 0,
-		})
-	}
-	return nil
+	return ch.answerQueueDeclare(m)
 }
 
 func (ch *Channel) handleQueueBind(m *codec.QueueBind) error {
@@ -1486,36 +1472,6 @@ func (ch *Channel) handleQueueUnbind(m *codec.QueueUnbind) error {
 
 	return ch.conn.writeMethod(ch.id, &codec.QueueUnbindOk{})
 }
-
-func (ch *Channel) handleQueuePurge(m *codec.QueuePurge) error {
-	if !m.NoWait {
-		return ch.conn.writeMethod(ch.id, &codec.QueuePurgeOk{MessageCount: 0})
-	}
-	return nil
-}
-
-func (ch *Channel) handleQueueDelete(m *codec.QueueDelete) error {
-	ch.exchangeMu.Lock()
-	delete(ch.queues, m.Queue)
-	// Remove bindings for this queue
-	ch.bindings = slices.DeleteFunc(ch.bindings, func(b binding) bool { return b.queue == m.Queue })
-	ch.exchangeMu.Unlock()
-
-	qm := ch.conn.broker.queueManager
-	if qm != nil {
-		clientID := PrefixedClientID(ch.conn.connID)
-		ctx, cancel := context.WithTimeout(context.Background(), clusterOpTimeout)
-		qm.Unsubscribe(ctx, m.Queue, "", clientID, "") //nolint:errcheck // best-effort cleanup on queue delete
-		cancel()
-	}
-
-	if !m.NoWait {
-		return ch.conn.writeMethod(ch.id, &codec.QueueDeleteOk{MessageCount: 0})
-	}
-	return nil
-}
-
-// Basic methods
 
 func (ch *Channel) handleBasicQos(m *codec.BasicQos) error {
 	ch.prefetchCount = m.PrefetchCount
@@ -2068,29 +2024,54 @@ func (ch *Channel) cancelConsumerByQueue(queueName, groupID string) {
 		return
 	}
 
-	ch.consumersMu.Lock()
-	var toCancel []*consumer
-	for tag, cons := range ch.consumers {
+	cancelled := ch.takeConsumers(func(cons *consumer) bool {
 		// The manager reports the group it registered, which a pattern
 		// qualifies. Comparing the raw group would never match a patterned
 		// consumer, leaving it uncancelled and its registration held.
-		if cons.queueName == queueName &&
-			corebroker.EffectiveConsumerGroupID(cons.groupID, cons.pattern) == groupID {
-			toCancel = append(toCancel, cons)
+		return cons.queueName == queueName &&
+			corebroker.EffectiveConsumerGroupID(cons.groupID, cons.pattern) == groupID
+	})
+	for _, cons := range cancelled {
+		ch.conn.releaseQueueRegistration(cons)
+		ch.notifyCancelled(cons)
+	}
+}
+
+// cancelQueueConsumers ends the channel's consumers of a queue, in any group.
+func (ch *Channel) cancelQueueConsumers(ctx context.Context, queueName string) {
+	if ch.closed.Load() {
+		return
+	}
+	for _, cons := range ch.takeConsumers(func(cons *consumer) bool { return cons.queueName == queueName }) {
+		if ch.conn.releaseQueueRegistration(cons) {
+			ch.conn.broker.queueManager.Unsubscribe(ctx, cons.queueName, cons.pattern, PrefixedClientID(ch.conn.connID), cons.groupID) //nolint:errcheck // best-effort cleanup, the queue is gone
+		}
+		ch.notifyCancelled(cons)
+	}
+}
+
+// takeConsumers removes and returns the consumers that match.
+func (ch *Channel) takeConsumers(match func(*consumer) bool) []*consumer {
+	ch.consumersMu.Lock()
+	defer ch.consumersMu.Unlock()
+	var taken []*consumer
+	for tag, cons := range ch.consumers {
+		if match(cons) {
+			taken = append(taken, cons)
 			delete(ch.consumers, tag)
 		}
 	}
-	ch.consumersMu.Unlock()
+	return taken
+}
 
-	for _, cons := range toCancel {
-		ch.conn.releaseQueueRegistration(cons)
-		ch.conn.broker.stats.DecrementConsumers()
-		if err := ch.sendBasicCancel(cons.tag); err != nil && !errors.Is(err, errChannelClosed) {
-			ch.conn.logger.Warn("failed to send server-initiated basic.cancel",
-				slog.String("consumer_tag", cons.tag),
-				slog.String("queue", queueName),
-				slog.String("error", err.Error()))
-		}
+// notifyCancelled tells the client that the broker ended one of its consumers.
+func (ch *Channel) notifyCancelled(cons *consumer) {
+	ch.conn.broker.stats.DecrementConsumers()
+	if err := ch.sendBasicCancel(cons.tag); err != nil && !errors.Is(err, errChannelClosed) {
+		ch.conn.logger.Warn("failed to send server-initiated basic.cancel",
+			slog.String("consumer_tag", cons.tag),
+			slog.String("queue", cons.queueName),
+			slog.String("error", err.Error()))
 	}
 }
 
