@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"testing"
@@ -1121,7 +1122,7 @@ func TestDeliveryReservedHeadersEgressTrustBoundary(t *testing.T) {
 			require.NoError(t, ch.sendDelivery(cons, testTelemetryRoom1, []byte("hello"), props))
 			require.NoError(t, ch.conn.writer.Flush())
 
-			headers := deliveryHeadersFrom(t, buf)
+			headers := deliveryPropertiesFrom(t, buf).Headers
 			for key, value := range tc.want {
 				assert.Equal(t, value, headers[key])
 			}
@@ -1132,9 +1133,32 @@ func TestDeliveryReservedHeadersEgressTrustBoundary(t *testing.T) {
 	}
 }
 
-// deliveryHeadersFrom decodes the content header frame of a single BasicDeliver
-// written to buf and returns its application headers.
-func deliveryHeadersFrom(t *testing.T, buf *bytes.Buffer) map[string]any {
+func TestDeliveryRestoresMessageProperties(t *testing.T) {
+	ch, buf := newTestChannelWithPolicy(t, nil)
+
+	require.NoError(t, ch.sendDelivery(&consumer{tag: testCtag1, noAck: true}, testTelemetryRoom1, []byte("hello"), map[string]string{
+		"content-type":            "application/json",
+		"content-encoding":        "gzip",
+		"correlation-id":          base64.StdEncoding.EncodeToString([]byte("request-1")),
+		"reply-to":                "replies",
+		"type":                    "reading",
+		message.PropertyMessageID: "message-1",
+	}))
+	require.NoError(t, ch.conn.writer.Flush())
+
+	assert.Equal(t, codec.BasicProperties{
+		ContentType:     "application/json",
+		ContentEncoding: "gzip",
+		CorrelationID:   "request-1",
+		ReplyTo:         "replies",
+		Type:            "reading",
+		MessageID:       "message-1",
+	}, deliveryPropertiesFrom(t, buf))
+}
+
+// deliveryPropertiesFrom decodes the content header frame of a single
+// BasicDeliver written to buf.
+func deliveryPropertiesFrom(t *testing.T, buf *bytes.Buffer) codec.BasicProperties {
 	t.Helper()
 
 	frames := readFramesFrom(t, buf, 0)
@@ -1145,7 +1169,7 @@ func deliveryHeadersFrom(t *testing.T, buf *bytes.Buffer) map[string]any {
 	require.NoError(t, err)
 	header, ok := decoded.(*codec.ContentHeader)
 	require.True(t, ok, "expected content header, got %T", decoded)
-	return header.Properties.Headers
+	return header.Properties
 }
 
 func TestCancelConsumerByQueue(t *testing.T) {
