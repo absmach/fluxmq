@@ -29,7 +29,12 @@ func (m *Manager) QueueUsage(ctx context.Context, queueName string) (types.Queue
 	}
 	usage := types.QueueUsage{Ready: ready}
 	for _, group := range groups {
-		usage.Consumers += group.ConsumerCount()
+		group.ForEachConsumer(func(_ string, consumer *types.ConsumerInfo) bool {
+			if !consumer.Polls() {
+				usage.Consumers++
+			}
+			return true
+		})
 	}
 	if m.cluster != nil {
 		// The directory also lists the consumers of this node, unless it is

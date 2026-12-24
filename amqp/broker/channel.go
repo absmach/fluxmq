@@ -116,6 +116,10 @@ type Channel struct {
 	pendingDeliveries []pendingDelivery
 	pendingMu         sync.Mutex
 
+	// Queues that the channel polls with basic.get. It is left to the
+	// channel's frame loop.
+	polled map[string]struct{}
+
 	// Queue sequence for server-generated names
 	queueSeq atomic.Uint64
 
@@ -992,42 +996,64 @@ func (ch *Channel) drainPending() {
 }
 
 func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, props map[string]string) error {
-	deliveryTag := ch.conn.nextDeliveryTag()
+	delivery := ch.newDelivery(cons.queueName, topic, props)
+	exchange, routingKey := deliveryAddress(cons.queueName, topic)
+	err := ch.writeDelivery(delivery, &codec.BasicDeliver{
+		ConsumerTag: cons.tag,
+		DeliveryTag: delivery.deliveryTag,
+		Redelivered: false,
+		Exchange:    exchange,
+		RoutingKey:  routingKey,
+	}, payload, props, cons.noAck)
+	if err != nil {
+		return err
+	}
 
+	// A no-ack consumer never settles, so the queue has to be told here that
+	// the message is done. Without it the message stays pending, is delivered
+	// again and ends up in the dead-letter queue.
+	if cons.noAck && !cons.stream {
+		ch.ackDelivery(delivery)
+	}
+	return nil
+}
+
+func (ch *Channel) newDelivery(queueName, topic string, props map[string]string) *unackedDelivery {
 	offset, queued := message.QueueOffsetFromProperties(props)
-	delivery := &unackedDelivery{
-		deliveryTag: deliveryTag,
+	return &unackedDelivery{
+		deliveryTag: ch.conn.nextDeliveryTag(),
 		routingKey:  topic,
-		queueName:   cons.queueName,
+		queueName:   queueName,
 		groupID:     props[message.PropertyGroupID],
 		offset:      offset,
 		queued:      queued,
 	}
-	if !cons.noAck {
+}
+
+// deliveryAddress returns the exchange and routing key that a client sees for
+// a message from a queue, or from a topic if there is no queue name.
+func deliveryAddress(queueName, topic string) (exchange, routingKey string) {
+	if queueName == "" {
+		return "", topics.MQTTTopicToAMQP(topic)
+	}
+	if exchange, routingKey, found := strings.Cut(topic, "/"); found {
+		return exchange, routingKey
+	}
+	return "", topic
+}
+
+// writeDelivery sends a message to the client, after a method that announces
+// it, and unless noAck is set, waits for the client to settle it.
+func (ch *Channel) writeDelivery(delivery *unackedDelivery, method interface{ Write(io.Writer) error }, payload []byte, props map[string]string, noAck bool) error {
+	if !noAck {
 		ch.unackedMu.Lock()
-		ch.unacked[deliveryTag] = delivery
+		ch.unacked[delivery.deliveryTag] = delivery
 		ch.unackedMu.Unlock()
 	}
 
-	exchange := ""
-	routingKey := topic
-	if cons.queueName == "" {
-		routingKey = topics.MQTTTopicToAMQP(topic)
-	} else if idx := strings.Index(topic, "/"); idx >= 0 {
-		exchange = topic[:idx]
-		routingKey = topic[idx+1:]
-	}
-
-	deliver := &codec.BasicDeliver{
-		ConsumerTag: cons.tag,
-		DeliveryTag: deliveryTag,
-		Redelivered: false,
-		Exchange:    exchange,
-		RoutingKey:  routingKey,
-	}
 	methodBuf := bufpool.Get()
 	defer bufpool.Put(methodBuf)
-	methodFrame, err := buildMethodFrame(methodBuf, ch.id, deliver)
+	methodFrame, err := buildMethodFrame(methodBuf, ch.id, method)
 	if err != nil {
 		return err
 	}
@@ -1093,7 +1119,7 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 		// The channel may have closed, and given back what it held, before this
 		// delivery was added.
 		if errors.Is(err, errChannelClosed) {
-			if cons.noAck {
+			if noAck {
 				ch.returnHeld([]*unackedDelivery{delivery})
 			} else {
 				ch.returnHeld(ch.takeUnacked())
@@ -1104,13 +1130,6 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 
 	ch.conn.broker.stats.IncrementMessagesSent()
 	ch.conn.broker.stats.AddBytesSent(uint64(len(payload)))
-
-	// A no-ack consumer never settles, so the queue has to be told here that
-	// the message is done. Without it the message stays pending, is delivered
-	// again and ends up in the dead-letter queue.
-	if cons.noAck && !cons.stream {
-		ch.ackDelivery(delivery)
-	}
 	return nil
 }
 
@@ -1732,11 +1751,6 @@ func (ch *Channel) handleBasicCancel(m *codec.BasicCancel) error {
 	return nil
 }
 
-func (ch *Channel) handleBasicGet(m *codec.BasicGet) error {
-	// For now, return GetEmpty since we use push-based delivery
-	return ch.conn.writeMethod(ch.id, &codec.BasicGetEmpty{})
-}
-
 func (ch *Channel) handleBasicAck(m *codec.BasicAck) error {
 	if ch.tx.selected {
 		if !ch.tx.bufferSettlement(m) {
@@ -2020,6 +2034,7 @@ func (ch *Channel) cleanup() {
 	}
 
 	ch.returnHeld(append(ch.takeUnacked(), ch.takeBuffered("")...))
+	ch.stopPolling(ctx)
 }
 
 // cancelConsumerByQueue sends a server-initiated basic.cancel for any consumer

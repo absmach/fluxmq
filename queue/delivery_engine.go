@@ -236,7 +236,7 @@ func (e *DeliveryEngine) deliverToGroup(ctx context.Context, config *types.Queue
 		}
 
 		consumerInfo, registered := freshGroup.GetConsumer(consumerID)
-		if !registered {
+		if !registered || consumerInfo.Polls() {
 			continue
 		}
 

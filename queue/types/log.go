@@ -50,6 +50,12 @@ type ConsumerInfo struct {
 	LastHeartbeat time.Time // Last activity timestamp
 }
 
+// Polls reports whether the consumer asks for its messages. It has no client
+// that messages could be delivered to.
+func (c *ConsumerInfo) Polls() bool {
+	return c.ClientID == ""
+}
+
 // ConsumerGroup represents the complete state of a consumer group.
 // This includes cursor, PEL, and consumer membership.
 // All map access is protected by an internal mutex for thread safety.
