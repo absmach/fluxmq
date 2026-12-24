@@ -57,7 +57,7 @@ Each group maintains its own cursor and acknowledgment state.
 
 Multiple consumers within a single group share the workload:
 
-- Messages are distributed round-robin across available consumers
+- Consumers share the messages evenly over time. Messages are handed out in batches, and which consumer gets the next batch is random.
 - Each message goes to exactly one consumer in the group
 - If a consumer disconnects, its pending messages are redelivered to others
 
