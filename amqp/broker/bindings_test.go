@@ -24,6 +24,9 @@ func TestQueueGetsOneCopyOfAMessage(t *testing.T) {
 		{name: "declared twice", key: queueName, want: 1},
 		{name: "bound twice", bindings: []string{key, key}, exchange: exchangeName, key: key, want: 1},
 		{name: "two bindings match", bindings: []string{key, "#"}, exchange: exchangeName, key: key, want: 1},
+		{name: "one word wildcard", bindings: []string{"line.*"}, exchange: exchangeName, key: key, want: 1},
+		{name: "any words wildcard", bindings: []string{"#.1"}, exchange: exchangeName, key: key, want: 1},
+		{name: "mqtt wildcard", bindings: []string{"line/+"}, exchange: exchangeName, key: "line/1", want: 1},
 		{name: "unbound", bindings: []string{"line.2"}, exchange: exchangeName, key: key, want: 0},
 	}
 	for _, tc := range cases {

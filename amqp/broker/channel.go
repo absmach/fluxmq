@@ -879,7 +879,8 @@ func (ex *exchange) routes(bindingKey, routingKey string) bool {
 	case "fanout":
 		return true
 	case "topic":
-		return topics.TopicMatch(bindingKey, routingKey)
+		// Bindings in MQTT syntax worked before AMQP ones did.
+		return topics.AMQPTopicMatch(bindingKey, routingKey) || topics.TopicMatch(bindingKey, routingKey)
 	default:
 		return bindingKey == routingKey
 	}
