@@ -323,7 +323,7 @@ func (b *Broker) Publish(ctx context.Context, topic string, payload []byte, prop
 				continue
 			}
 			c := val.(*Connection)
-			c.deliverMessage(topic, payload, props)
+			c.deliverMessage(topic, payload, props) //nolint:contextcheck // a delivery settles with the context of its own connection
 			continue
 		}
 		if b.crossDeliver != nil {
@@ -379,7 +379,7 @@ func (b *Broker) ForwardPublish(ctx context.Context, msg *message.Envelope) erro
 		if c.connectionPolicy().carriesReservedProperties() {
 			projection = message.TrustedServiceProjection
 		}
-		c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+		c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	}
 
 	return nil
@@ -401,7 +401,7 @@ func (b *Broker) DeliverToClient(ctx context.Context, clientID string, msg *mess
 	if c.connectionPolicy().carriesReservedProperties() {
 		projection = message.TrustedServiceProjection
 	}
-	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	return nil
 }
 
@@ -419,7 +419,7 @@ func (b *Broker) DeliverToClusterMessage(ctx context.Context, clientID string, m
 	if c.connectionPolicy().carriesReservedProperties() {
 		projection = message.TrustedServiceProjection
 	}
-	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	return nil
 }
 
@@ -458,5 +458,5 @@ func (b *Broker) LocalDeliverPubSub(ctx context.Context, clientID string, topic 
 	if !ok {
 		return
 	}
-	val.(*Connection).deliverMessage(topic, payload, props)
+	val.(*Connection).deliverMessage(topic, payload, props) //nolint:contextcheck // a delivery settles with the context of its own connection
 }
