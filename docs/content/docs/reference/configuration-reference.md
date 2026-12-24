@@ -132,7 +132,7 @@ server:
   otel_traces_enabled: false
   otel_trace_sample_rate: 0.1
 
-  admin_api_addr: ":8082" # Admin API (HTTP + Connect/gRPC queue service); empty disables
+  admin_api_addr: "127.0.0.1:8082" # Admin API (HTTP + Connect/gRPC queue service); empty disables
 
   shutdown_timeout: "30s"
 ```
@@ -165,7 +165,7 @@ These apply to listener blocks (for example `server.mqtt.tcp.v3`, `server.mqtt.w
 | `otel_metrics_enabled`   | `true`           | Enables OTel metrics export.                                      |
 | `otel_traces_enabled`    | `false`          | Enables OTel traces export.                                       |
 | `otel_trace_sample_rate` | `0.1`            | Trace sampling ratio in `[0.0, 1.0]`.                             |
-| `admin_api_addr`         | `:8082`          | Admin API bind address. Set empty string to disable the listener. |
+| `admin_api_addr`         | `127.0.0.1:8082` | Admin API bind address. The API has no authentication, so expose it only to trusted networks. Empty disables it. |
 | `shutdown_timeout`       | `30s`            | Graceful server shutdown timeout.                                 |
 
 ### TLS / DTLS Settings

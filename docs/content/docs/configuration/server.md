@@ -53,7 +53,7 @@ server:
   otel_traces_enabled: false
   otel_trace_sample_rate: 0.1
 
-  admin_api_addr: ":8082"
+  admin_api_addr: "127.0.0.1:8082"
 
 # server.amqp091.local is meaningless without the principals it serves, so the
 # two are always configured together. See the security page for the full model.
@@ -88,7 +88,9 @@ auth:
 - WebSocket specifics: `path`, `allowed_origins`.
 - Health/observability: `health_enabled`, `health_addr`, `metrics_enabled`, `metrics_addr`.
 - OpenTelemetry identity/tuning: `otel_service_name`, `otel_service_version`, `otel_metrics_enabled`, `otel_traces_enabled`, `otel_trace_sample_rate`.
-- Admin API server: `admin_api_addr` (empty string disables the admin API listener).
+- Admin API server: `admin_api_addr` (default `127.0.0.1:8082`; empty string
+  disables the listener). The API has no authentication and can create, read
+  and delete queues, so bind it beyond loopback only on a network you trust.
 - Graceful shutdown: `shutdown_timeout`.
 
 ## Learn More
