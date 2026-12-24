@@ -270,3 +270,22 @@ func DefaultCircuitBreaker(logger *slog.Logger) *gobreaker.CircuitBreaker {
 		},
 	})
 }
+
+// logAuthorize logs the outcome of one authorization. There is one for each
+// publish, so an allowed one is logged at debug level only.
+func (o *Options) logAuthorize(ctx context.Context, externalID, topic, action string, authorized bool, err error) {
+	level, status := slog.LevelInfo, slog.String("status", "ok")
+	outcome := slog.Bool("authorized", authorized)
+	switch {
+	case err != nil:
+		level, status = slog.LevelWarn, slog.String("status", "error")
+		outcome = slog.String("error", err.Error())
+	case authorized:
+		level = slog.LevelDebug
+	}
+	o.Logger.LogAttrs(ctx, level, "auth_callout_authorize",
+		slog.String("external_id", externalID),
+		slog.String("topic", topic),
+		slog.String("action", action),
+		status, outcome)
+}

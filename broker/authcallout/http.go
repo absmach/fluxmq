@@ -140,21 +140,11 @@ func (c *HTTPClient) authorize(ctx context.Context, externalID, topic, action st
 		})
 	}, retriableError)
 	if err != nil {
-		c.Logger.Info("auth_callout_authorize",
-			slog.String("external_id", externalID),
-			slog.String("topic", topic),
-			slog.String("action", action),
-			slog.String("status", "error"),
-			slog.String("error", err.Error()))
+		c.logAuthorize(ctx, externalID, topic, action, false, err)
 		return false
 	}
 
-	c.Logger.Info("auth_callout_authorize",
-		slog.String("external_id", externalID),
-		slog.String("topic", topic),
-		slog.String("action", action),
-		slog.String("status", "ok"),
-		slog.Bool("authorized", resp.Authorized))
+	c.logAuthorize(ctx, externalID, topic, action, resp.Authorized, nil)
 
 	return resp.Authorized
 }
