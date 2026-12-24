@@ -70,16 +70,22 @@ func TestQueueDeclareReportsUsage(t *testing.T) {
 
 func TestQueuePurge(t *testing.T) {
 	b := newLiveBroker(t)
-	ch := b.liveQueueWith(t, "in hand", "a", "b")
-	worker := b.channel(t, "worker")
-	require.NoError(t, b.queues.Subscribe(t.Context(), liveQueue, "", "idle", liveGroup, ""))
+	ch := b.liveQueueWith(t)
+	// The group stays behind its consumer and has yet to receive everything.
+	idle := b.channel(t, "idle")
+	_, err := idle.Consume(liveQueue, "idle", false, false, false, false, amqp091.Table{"x-consumer-group": liveGroup})
+	require.NoError(t, err)
+	require.NoError(t, idle.Cancel("idle", false))
+	for _, body := range []string{"a", "b", "c"} {
+		require.True(t, livePublish(t, ch, "", liveQueue, amqp091.Publishing{Body: []byte(body)}))
+	}
 
 	purged, err := ch.QueuePurge(liveQueue, false)
 	require.NoError(t, err)
 	assert.Equal(t, 3, purged)
 
 	require.True(t, livePublish(t, ch, "", liveQueue, amqp091.Publishing{Body: []byte("new")}))
-	assert.Equal(t, "new", receive(t, liveConsume(t, worker, liveQueue, liveGroup, false)))
+	assert.Equal(t, "new", receive(t, liveConsume(t, b.channel(t, "worker"), liveQueue, liveGroup, false)))
 }
 
 // A message that a consumer holds is not waiting in the queue, so it is not
