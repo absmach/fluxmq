@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/absmach/fluxmq/internal/keylock"
 	"github.com/absmach/fluxmq/message"
 	"github.com/absmach/fluxmq/queue/storage"
 	"github.com/absmach/fluxmq/queue/types"
@@ -39,6 +40,12 @@ type Adapter struct {
 	groupStore *ConsumerGroupStateStore
 	topicIndex *storage.TopicIndex
 	dedupe     *dedupeIndexes
+
+	// groupLocks keeps the cursor and pending list of a group in step with the
+	// log store, which is the record of both. A change goes to the log store
+	// and then to the group, and a read copies the log store over the group;
+	// a change between the two halves of a read would be undone.
+	groupLocks keylock.Sharded
 }
 
 // AdapterConfig holds adapter configuration.
@@ -106,6 +113,15 @@ func NewAdapter(baseDir string, config AdapterConfig) (*Adapter, error) {
 			}
 			adapter.topicIndex.AddQueue(cfg.Name, cfg.Topics)
 		}
+	}
+
+	// After a crash the group files may be behind the log store.
+	groups, err := groupStore.ListAll()
+	if err != nil {
+		return nil, errors.Join(err, adapter.Close())
+	}
+	for _, group := range groups {
+		adapter.syncFromStore(group)
 	}
 
 	return adapter, nil
@@ -599,15 +615,7 @@ func (a *Adapter) GetConsumerGroup(ctx context.Context, queueName, groupID strin
 		return nil, err
 	}
 
-	// Stream groups use cursor-only semantics without PEL and keep cursor state in groupStore.
-	// Syncing from logstore can overwrite explicit stream cursor positioning.
-	if group.Mode != types.GroupModeStream {
-		// Sync cursors from the log store's cursor state.
-		a.syncCursorsFromStore(queueName, groupID, group)
-
-		// Sync PEL from the log store's PEL state.
-		a.syncPELFromStore(queueName, groupID, group)
-	}
+	a.syncFromStore(group)
 
 	return group, nil
 }
@@ -635,8 +643,26 @@ func (a *Adapter) ListConsumerGroups(ctx context.Context, queueName string) ([]*
 	return a.groupStore.List(queueName)
 }
 
+// saveProgress persists a changed cursor, committed offset or pending list.
+//
+// For a queue group the log store has already recorded the change, and it is
+// the one read back, so the group file may follow later. After a crash only the
+// committed offset can be behind, which keeps messages longer and nothing else.
+// The file is the only record of a stream group, so that is written at once.
+func (a *Adapter) saveProgress(group *types.ConsumerGroup) error {
+	if group.Mode == types.GroupModeStream {
+		return a.groupStore.Save(group)
+	}
+	a.groupStore.MarkDirty(group.QueueName, group.ID)
+	return nil
+}
+
 // AddPendingEntry adds an entry to a consumer's PEL.
 func (a *Adapter) AddPendingEntry(ctx context.Context, queueName, groupID string, entry *types.PendingEntry) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	pelEntry := PELEntry{
 		Offset:        entry.Offset,
 		ConsumerID:    entry.ConsumerID,
@@ -652,7 +678,7 @@ func (a *Adapter) AddPendingEntry(ctx context.Context, queueName, groupID string
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err == nil {
 		group.AddPending(entry.ConsumerID, entry)
-		if err := a.groupStore.Save(group); err != nil {
+		if err := a.saveProgress(group); err != nil {
 			return err
 		}
 	}
@@ -662,6 +688,10 @@ func (a *Adapter) AddPendingEntry(ctx context.Context, queueName, groupID string
 
 // RemovePendingEntry removes an entry from a consumer's PEL.
 func (a *Adapter) RemovePendingEntry(ctx context.Context, queueName, groupID, consumerID string, offset uint64) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.AckPending(queueName, groupID, offset); err != nil {
 		if errors.Is(err, ErrPELEntryNotFound) {
 			return storage.ErrPendingEntryNotFound
@@ -673,7 +703,7 @@ func (a *Adapter) RemovePendingEntry(ctx context.Context, queueName, groupID, co
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err == nil {
 		group.RemovePending(consumerID, offset)
-		if err := a.groupStore.Save(group); err != nil {
+		if err := a.saveProgress(group); err != nil {
 			return err
 		}
 	}
@@ -716,6 +746,10 @@ func (a *Adapter) GetAllPendingEntries(ctx context.Context, queueName, groupID s
 
 // TransferPendingEntry moves a pending entry from one consumer to another.
 func (a *Adapter) TransferPendingEntry(ctx context.Context, queueName, groupID string, offset uint64, fromConsumer, toConsumer string) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.ClaimPending(queueName, groupID, offset, toConsumer); err != nil {
 		if errors.Is(err, ErrPELEntryNotFound) {
 			return storage.ErrPendingEntryNotFound
@@ -727,7 +761,7 @@ func (a *Adapter) TransferPendingEntry(ctx context.Context, queueName, groupID s
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err == nil {
 		group.TransferPending(offset, fromConsumer, toConsumer)
-		if err := a.groupStore.Save(group); err != nil {
+		if err := a.saveProgress(group); err != nil {
 			return err
 		}
 	}
@@ -737,6 +771,10 @@ func (a *Adapter) TransferPendingEntry(ctx context.Context, queueName, groupID s
 
 // RequeuePendingEntry updates redelivery timing without changing ownership.
 func (a *Adapter) RequeuePendingEntry(ctx context.Context, queueName, groupID, consumerID string, offset uint64, attemptedAt time.Time) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err != nil {
 		return err
@@ -759,11 +797,15 @@ func (a *Adapter) RequeuePendingEntry(ctx context.Context, queueName, groupID, c
 	if !group.RequeuePending(offset, consumerID, attemptedAt) {
 		return storage.ErrPendingEntryNotFound
 	}
-	return a.groupStore.Save(group)
+	return a.saveProgress(group)
 }
 
 // UpdateCursor updates the cursor position for a queue.
 func (a *Adapter) UpdateCursor(ctx context.Context, queueName, groupID string, cursor uint64) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.SetCursor(queueName, groupID, cursor); err != nil {
 		return err
 	}
@@ -772,7 +814,7 @@ func (a *Adapter) UpdateCursor(ctx context.Context, queueName, groupID string, c
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err == nil {
 		group.SetCursorPosition(cursor)
-		if err := a.groupStore.Save(group); err != nil {
+		if err := a.saveProgress(group); err != nil {
 			return err
 		}
 	}
@@ -790,7 +832,7 @@ func (a *Adapter) UpdateCommitted(ctx context.Context, queueName, groupID string
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err == nil {
 		group.AdvanceCommitted(committed)
-		if err := a.groupStore.Save(group); err != nil {
+		if err := a.saveProgress(group); err != nil {
 			return err
 		}
 	}
@@ -852,6 +894,22 @@ func (a *Adapter) Sync() error {
 }
 
 // Helper functions
+
+// syncFromStore brings a group's cursor and pending list up to date with the
+// log store. Stream groups use cursor-only semantics without PEL and keep
+// cursor state in groupStore, so syncing could overwrite explicit stream cursor
+// positioning.
+func (a *Adapter) syncFromStore(group *types.ConsumerGroup) {
+	if group.Mode == types.GroupModeStream {
+		return
+	}
+	groupLock := a.groupLocks.KeyPair(group.QueueName, group.ID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
+	a.syncCursorsFromStore(group.QueueName, group.ID, group)
+	a.syncPELFromStore(group.QueueName, group.ID, group)
+}
 
 // syncCursorsFromStore syncs cursor state from the log store to the group state.
 func (a *Adapter) syncCursorsFromStore(queueName, groupID string, group *types.ConsumerGroup) {
