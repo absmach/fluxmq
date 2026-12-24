@@ -19,10 +19,26 @@ type PendingEntry struct {
 	DeliveryCount int       // Number of times this message has been delivered
 }
 
+// ReturnedAt is the claim time of an entry that its consumer gave back. A claim
+// never carries it, and it survives every store and the replication log.
+var ReturnedAt = time.UnixMilli(0)
+
+// Returned reports whether the consumer gave the message back, so that anyone
+// may have it, including that consumer.
+func (e *PendingEntry) Returned() bool {
+	return e.ClaimedAt.Unix() == ReturnedAt.Unix()
+}
+
 // QueueCursor tracks consumption state for a queue within a consumer group.
 type QueueCursor struct {
 	Cursor    uint64 // Next offset to deliver (read position)
 	Committed uint64 // Oldest unacknowledged offset (safe truncation point)
+}
+
+// QueueUsage tells how far a queue is in use.
+type QueueUsage struct {
+	Ready     uint64 // messages that at least one group has yet to receive
+	Consumers int    // consumers on all nodes
 }
 
 // ConsumerInfo represents a consumer within a consumer group.
@@ -32,6 +48,12 @@ type ConsumerInfo struct {
 	ProxyNodeID   string    // Cluster node handling this consumer
 	RegisteredAt  time.Time // When the consumer joined the group
 	LastHeartbeat time.Time // Last activity timestamp
+}
+
+// Polls reports whether the consumer asks for its messages. It has no client
+// that messages could be delivered to.
+func (c *ConsumerInfo) Polls() bool {
+	return c.ClientID == ""
 }
 
 // ConsumerGroup represents the complete state of a consumer group.
@@ -470,8 +492,9 @@ func (g *ConsumerGroup) PendingOffsets() map[uint64]struct{} {
 	return offsets
 }
 
-// StealableEntries returns entries whose visibility timeout has elapsed,
-// excluding one consumer's own. Entries owned by a consumer that is no longer
+// StealableEntries returns entries that a consumer gave back, and entries whose
+// visibility timeout has elapsed, excluding one consumer's own: that consumer
+// may still be working on them. Entries owned by a consumer that is no longer
 // registered are available immediately: disconnect is a stronger signal than
 // waiting for the lease to expire, and the group lock keeps registration and
 // selection atomic within the manager.
@@ -494,14 +517,20 @@ func (g *ConsumerGroup) StealableEntries(visibilityTimeout time.Duration, exclud
 	cutoff := time.Now().Add(-visibilityTimeout)
 
 	for consumerID, entries := range g.PEL {
-		if consumerID == excludeConsumer {
-			continue
-		}
+		own := consumerID == excludeConsumer
 		_, registered := g.Consumers[consumerID]
 		for _, e := range entries {
-			if e != nil && (!registered || e.ClaimedAt.Before(cutoff)) {
-				stealable = append(stealable, e)
+			if e == nil {
+				continue
 			}
+			if own && !e.Returned() {
+				continue
+			}
+			// A returned entry is older than any cutoff.
+			if registered && !e.ClaimedAt.Before(cutoff) {
+				continue
+			}
+			stealable = append(stealable, e)
 		}
 	}
 

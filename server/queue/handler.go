@@ -913,8 +913,10 @@ func (h *Handler) GetPending(ctx context.Context, req *connect.Request[queuev1.G
 		protoEntries[i] = &queuev1.PendingEntry{
 			Offset:        e.Offset,
 			ConsumerId:    e.ConsumerID,
-			DeliveredAt:   timestamppb.New(e.ClaimedAt),
 			DeliveryCount: uint32(e.DeliveryCount),
+		}
+		if !e.Returned() {
+			protoEntries[i].DeliveredAt = timestamppb.New(e.ClaimedAt)
 		}
 	}
 

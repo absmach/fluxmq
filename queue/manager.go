@@ -2004,18 +2004,7 @@ func (m *Manager) processRetention() {
 		}
 
 		// Truncate log up to the safe offset.
-		var truncateErr error
-		if queueConfig.Replication.Enabled {
-			if readyErr := m.replicationWriteReadiness(queueConfig.Name); readyErr != nil {
-				truncateErr = readyErr
-			} else if !m.coordinator().IsLeaderForQueue(queueConfig.Name) {
-				truncateErr = fmt.Errorf("%w: queue %q truncation must run on its raft leader", ErrReplicationUnavailable, queueConfig.Name)
-			} else {
-				truncateErr = m.coordinator().ApplyTruncate(ctx, queueConfig.Name, truncateOffset)
-			}
-		} else {
-			truncateErr = m.queueStore.Truncate(ctx, queueConfig.Name, truncateOffset)
-		}
+		truncateErr := m.truncateQueue(ctx, &queueConfig, truncateOffset)
 		if truncateErr != nil {
 			m.logger.Debug("truncation error",
 				slog.String("error", truncateErr.Error()),

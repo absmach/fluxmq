@@ -273,9 +273,9 @@ func BenchmarkStealSweepWithoutPoison(b *testing.B) {
 		if err != nil {
 			b.Fatalf("steal: %v", err)
 		}
-		message.Release(msg)
 		// Hand it back so the next iteration has the same work to do.
 		group.TransferPending(msg.BrokerMeta.Queue.Offset, "thief", "owner")
+		message.Release(msg)
 	}
 }
 
