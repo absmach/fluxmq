@@ -4,6 +4,7 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -323,7 +324,11 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, topic string, p
 		return
 	}
 
-	authenticated, externalID, err := s.broker.Authenticate(r.Context(), clientID, username, password)
+	// The client ID is whatever the request says it is, so requests from
+	// different users may carry the same one at the same time. Authorization
+	// uses the identity this request authenticated as, never one looked up by
+	// client ID.
+	authenticated, externalID, err := s.broker.ValidateCredentials(r.Context(), clientID, username, password)
 	if err != nil || !authenticated {
 		s.logger.Warn("http_publish_auth_failed",
 			slog.String("client_id", clientID),
@@ -331,6 +336,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, topic string, p
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	identity := cmp.Or(externalID, clientID)
 	var props map[string]string
 	hookReq, ok := s.broker.ApplyPublishHooks(r.Context(), corebroker.BlockingHookRequest{
 		ClientID:   clientID,
@@ -351,7 +357,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, topic string, p
 	}
 	topic, payload, qos, retain, props = hookReq.Topic, hookReq.Payload, hookReq.QoS, hookReq.Retain, hookReq.Properties
 	externalID = hookReq.ExternalID
-	if !s.broker.CanPublish(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolHTTP), clientID, topic) {
+	if !s.broker.CanPublishIdentity(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolHTTP), identity, topic) {
 		s.logger.Warn("http_publish_forbidden",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))
