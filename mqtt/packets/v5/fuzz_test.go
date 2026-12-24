@@ -61,6 +61,7 @@ func FuzzReadPacket(f *testing.F) {
 	f.Add([]byte{0x82, 0x05, 0x30, 0x30, 0x00, 0x00, 0x00})                                             // topic without its options byte
 	f.Add([]byte{0xc0, 0x01, 0x00})                                                                     // PINGREQ with a body
 	f.Add([]byte{0x62, 0x07, 0x00, 0x01, 0x00, 0x03, 0x1f, 0x00, 0x00})                                 // properties that encode to nothing
+	f.Add([]byte{0xa2, 0x0b, 0x00, 0x06, 0x26, 0x00, 0x01, '0', 0x00, 0x00, 0x00, 0x00, 0x00})          // unsubscribe with a user property
 	f.Add([]byte{0x30, 0xff, 0xff, 0xff, 0x7f})                                                         // maximum advertised length, no body
 
 	f.Fuzz(func(t *testing.T, data []byte) {

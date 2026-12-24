@@ -57,6 +57,7 @@ func (p *UnsubscribeProperties) Unpack(r io.Reader) error {
 func (p *UnsubscribeProperties) Encode() []byte {
 	var ret []byte
 	for _, u := range p.User {
+		ret = append(ret, UserProp)
 		ret = append(ret, codec.EncodeBytes([]byte(u.Key))...)
 		ret = append(ret, codec.EncodeBytes([]byte(u.Value))...)
 	}
