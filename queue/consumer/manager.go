@@ -1328,7 +1328,7 @@ func (m *Manager) NackWithDelay(ctx context.Context, queueName, groupID, consume
 	}
 	attemptedAt := time.Now().Add(delay)
 	if delay == 0 {
-		attemptedAt = attemptedAt.Add(-m.config.VisibilityTimeout - time.Second)
+		attemptedAt = types.ReturnedAt
 	}
 	return requeuer.RequeuePendingEntry(ctx, queueName, groupID, consumerID, offset, attemptedAt)
 }
