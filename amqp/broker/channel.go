@@ -1053,12 +1053,13 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 	}
 
 	properties := codec.BasicProperties{
-		ContentType:   props["content-type"],
-		CorrelationID: correlationID,
-		ReplyTo:       props["reply-to"],
-		MessageID:     props[message.PropertyMessageID],
-		Type:          props["type"],
-		Headers:       headers,
+		ContentType:     props["content-type"],
+		ContentEncoding: props["content-encoding"],
+		CorrelationID:   correlationID,
+		ReplyTo:         props["reply-to"],
+		MessageID:       props[message.PropertyMessageID],
+		Type:            props["type"],
+		Headers:         headers,
 	}
 
 	headerBuf := bufpool.Get()
