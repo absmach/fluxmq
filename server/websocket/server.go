@@ -24,8 +24,6 @@ import (
 	core "github.com/absmach/fluxmq/mqtt"
 	"github.com/absmach/fluxmq/mqtt/broker"
 	"github.com/absmach/fluxmq/mqtt/packets"
-	v3 "github.com/absmach/fluxmq/mqtt/packets/v3"
-	v5 "github.com/absmach/fluxmq/mqtt/packets/v5"
 	"github.com/gorilla/websocket"
 	"golang.org/x/net/netutil"
 )
@@ -37,11 +35,10 @@ const subprotocolMQTT = "mqtt"
 const defaultPath = "/mqtt"
 
 var (
-	ErrExpectedBinaryMessage      = errors.New("expected binary message")
-	ErrUnsupportedProtocolVersion = errors.New("unsupported MQTT protocol version")
-	ErrCannotEncodeNilPacket      = errors.New("cannot encode nil packet")
-	ErrReadNotSupported           = errors.New("Read not supported on WebSocket connection")
-	ErrWriteNotSupported          = errors.New("Write not supported on WebSocket connection")
+	ErrExpectedBinaryMessage = errors.New("expected binary message")
+	ErrCannotEncodeNilPacket = errors.New("cannot encode nil packet")
+	ErrReadNotSupported      = errors.New("Read not supported on WebSocket connection")
+	ErrWriteNotSupported     = errors.New("Write not supported on WebSocket connection")
 )
 
 // IPRateLimiter is the interface for IP-based rate limiting.
@@ -360,24 +357,21 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 // wsConnection implements core.Connection for WebSocket transport.
 type wsConnection struct {
-	ws            *websocket.Conn
-	remoteAddr    string
-	reader        io.Reader
-	frameReader   *wsFrameReader
-	version       int
-	mu            sync.RWMutex
-	closeOnce     sync.Once
-	readMu        sync.RWMutex
-	writeMu       sync.Mutex
-	closed        bool
-	closeCh       chan struct{}
-	readDeadline  time.Time
-	lastActivity  time.Time
-	onDisconnect  func(graceful bool)
-	pingStop      chan struct{}
-	pingOnce      sync.Once
-	maxPacketSize int           // 0 = unlimited
-	writeTimeout  time.Duration // 0 = no write deadline
+	ws           *websocket.Conn
+	remoteAddr   string
+	stream       *core.PacketStream
+	mu           sync.RWMutex
+	closeOnce    sync.Once
+	readMu       sync.RWMutex
+	writeMu      sync.Mutex
+	closed       bool
+	closeCh      chan struct{}
+	readDeadline time.Time
+	lastActivity time.Time
+	onDisconnect func(graceful bool)
+	pingStop     chan struct{}
+	pingOnce     sync.Once
+	writeTimeout time.Duration // 0 = no write deadline
 }
 
 // wsFrameOverhead allows an MQTT packet's fixed header (up to 5 bytes) to fit
@@ -390,15 +384,15 @@ func newWSConnection(ws *websocket.Conn, remoteAddr string, protocolVersion, max
 	if ws != nil && maxPacketSize > 0 {
 		ws.SetReadLimit(int64(maxPacketSize) + wsFrameOverhead)
 	}
-	return &wsConnection{
-		ws:            ws,
-		remoteAddr:    remoteAddr,
-		version:       protocolVersion,
-		closed:        false,
-		closeCh:       make(chan struct{}),
-		maxPacketSize: maxPacketSize,
-		writeTimeout:  writeTimeout,
+	c := &wsConnection{
+		ws:           ws,
+		remoteAddr:   remoteAddr,
+		closed:       false,
+		closeCh:      make(chan struct{}),
+		writeTimeout: writeTimeout,
 	}
+	c.stream = core.NewPacketStream(&wsFrameReader{conn: c}, protocolVersion, maxPacketSize)
+	return c
 }
 
 // Transport identifies MQTT over WebSocket to broker ingress telemetry.
@@ -407,37 +401,7 @@ func (c *wsConnection) Transport() core.Transport { return core.TransportWebSock
 func (c *wsConnection) ReadPacket() (packets.ControlPacket, error) {
 	c.Touch()
 
-	if c.frameReader == nil {
-		c.frameReader = &wsFrameReader{conn: c}
-	}
-	if c.reader == nil {
-		c.reader = c.frameReader
-	}
-
-	if c.version == 0 {
-		ver, restored, err := packets.DetectProtocolVersion(c.reader)
-		if err != nil {
-			return nil, err
-		}
-		c.version = ver
-		c.reader = restored
-	}
-
-	var pkt packets.ControlPacket
-	var err error
-	switch c.version {
-	case 5:
-		pkt, _, _, err = v5.ReadPacketLimit(c.reader, c.maxPacketSize)
-	case 3, 4:
-		pkt, err = v3.ReadPacketLimit(c.reader, c.maxPacketSize)
-	default:
-		err = ErrUnsupportedProtocolVersion
-	}
-
-	if err != nil {
-		return nil, err
-	}
-	return pkt, nil
+	return c.stream.ReadPacket()
 }
 
 type wsFrameReader struct {
@@ -481,6 +445,10 @@ func (r *wsFrameReader) Read(p []byte) (int, error) {
 		r.conn.Touch()
 		r.current = bytes.NewReader(result.data)
 	}
+}
+
+func (r *wsFrameReader) SetReadDeadline(t time.Time) error {
+	return r.conn.SetReadDeadline(t)
 }
 
 func (r *wsFrameReader) start() {

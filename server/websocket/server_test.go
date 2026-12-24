@@ -15,19 +15,28 @@ import (
 	core "github.com/absmach/fluxmq/mqtt"
 	"github.com/absmach/fluxmq/mqtt/packets"
 	v3 "github.com/absmach/fluxmq/mqtt/packets/v3"
+	v5 "github.com/absmach/fluxmq/mqtt/packets/v5"
 	"github.com/gorilla/websocket"
 )
 
-func TestNewWSConnectionProtocolVersion(t *testing.T) {
-	conn := newWSConnection(nil, "127.0.0.1:1111", core.ProtocolV5, 0, 0)
+func TestReadPacketUsesPinnedProtocolVersion(t *testing.T) {
+	serverWS, clientWS := wsConnPair(t)
+	defer clientWS.Close()
 
-	wsConn, ok := conn.(*wsConnection)
-	if !ok {
-		t.Fatalf("expected *wsConnection, got %T", conn)
+	conn := newWSConnection(serverWS, "127.0.0.1:1111", core.ProtocolV5, 0, 0)
+	defer conn.Close()
+	ping := []byte{packets.PingReqType << 4, 0}
+	if err := clientWS.WriteMessage(websocket.BinaryMessage, ping); err != nil {
+		t.Fatalf("write: %v", err)
 	}
 
-	if wsConn.version != core.ProtocolV5 {
-		t.Fatalf("expected protocol version %d, got %d", core.ProtocolV5, wsConn.version)
+	// Detection would refuse a stream that does not start with a CONNECT.
+	pkt, err := conn.ReadPacket()
+	if err != nil {
+		t.Fatalf("ReadPacket: %v", err)
+	}
+	if _, ok := pkt.(*v5.PingReq); !ok {
+		t.Fatalf("packet = %T, want *v5.PingReq", pkt)
 	}
 }
 
