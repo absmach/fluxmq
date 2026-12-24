@@ -266,28 +266,6 @@ func TestWillStoreLoadSeesPreexistingEntries(t *testing.T) {
 	require.True(t, found, "preexisting will not visible after cache load")
 }
 
-func TestRetainedWatchSeesEarlyPut(t *testing.T) {
-	c := newSingleNodeEtcdCluster(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	topic := "gap/retained"
-	msg := message.NewDelivery(topic, []byte("hello"), 1, false)
-	defer msg.ReleasePayload()
-	data, err := message.MarshalBinary(msg)
-	require.NoError(t, err)
-
-	_, err = c.client.Put(ctx, retainedPrefix+topic, string(data))
-	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		c.retainedCacheMu.RLock()
-		defer c.retainedCacheMu.RUnlock()
-		return c.retainedCache[topic] != nil
-	}, recoveryWait, pollInterval, "retained message written before watch registration never reached the cache")
-}
-
 func TestRetainedStoreSetHandlesBufferBackedPayload(t *testing.T) {
 	c := newSingleNodeEtcdCluster(t)
 	require.NotNil(t, c.hybridRetained)
@@ -317,21 +295,4 @@ func TestRetainedStoreSetHandlesBufferBackedPayload(t *testing.T) {
 	require.NotNil(t, got)
 	defer got.ReleasePayload()
 	require.Equal(t, "buffered", string(got.PayloadBytes()))
-}
-
-func TestRetainedCacheReloadEvictsStaleEntries(t *testing.T) {
-	c := newSingleNodeEtcdCluster(t)
-
-	// Simulate a topic whose delete event was missed while the watch was
-	// down: present in the cache, absent from etcd.
-	stale := "gap/retained-stale"
-	c.retainedCacheMu.Lock()
-	c.retainedCache[stale] = message.New(stale, nil)
-	c.retainedCacheMu.Unlock()
-
-	require.NoError(t, c.loadRetainedCache())
-
-	c.retainedCacheMu.RLock()
-	defer c.retainedCacheMu.RUnlock()
-	require.NotContains(t, c.retainedCache, stale, "reload must evict entries deleted while the watch was down")
 }

@@ -17,6 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestEtcdClusterRequiresLocalStore(t *testing.T) {
+	_, err := NewEtcdCluster(&EtcdConfig{ClientAddr: "127.0.0.1:2379", AllowInsecure: true}, nil, slog.New(slog.DiscardHandler))
+	require.ErrorContains(t, err, "local store is required")
+}
+
 func TestEmbeddedEtcdRejectsNonLoopbackClientAddress(t *testing.T) {
 	_, err := NewEtcdCluster(&EtcdConfig{
 		NodeID:         "unsafe-etcd-node",
