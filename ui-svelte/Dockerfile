@@ -1,4 +1,4 @@
-FROM node:26.13.1-alpine AS frontend
+FROM node:26.15.1-alpine AS frontend
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY src ./src
 COPY public ./public
 RUN npm run check && npm run build
 
-FROM golang:1.27.4-alpine AS backend
+FROM golang:1.27.5-alpine AS backend
 WORKDIR /src
 COPY go.mod *.go ./
 COPY --from=frontend /src/dist ./dist
