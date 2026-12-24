@@ -418,17 +418,9 @@ func (t *Transport) FetchWill(ctx context.Context, req *FetchWillReq) (*FetchWil
 		}), nil
 	}
 
-	grpcWill := &clusterv1.WillMessage{
-		Topic:   will.Topic,
-		Payload: will.Payload,
-		Qos:     uint32(will.QoS),
-		Retain:  will.Retain,
-		Delay:   will.Delay,
-	}
-
 	return connect.NewResponse(&clusterv1.FetchWillResponse{
 		Found:   true,
-		Message: grpcWill,
+		Message: WillToProto(will),
 	}), nil
 }
 

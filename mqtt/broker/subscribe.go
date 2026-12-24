@@ -65,31 +65,7 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 		return b.queueManager.Subscribe(ctx, queueName, pattern, s.ID, groupID, proxyNodeID)
 	}
 
-	// Check if this is a shared subscription
-	if b.sharedSubs.Subscribe(s.ID, filter, qos) {
-		// Only subscribe to router when creating a new share group
-		// The manager handles the grouping logic.
-		// We still need to register the group with the router strictly for routing purposes.
-		// The client ID used for routing is the "$share/group/filter" string.
-		shareName, topicFilter, _ := topics.ParseShared(filter)
-		shareClientID := "$share/" + shareName + "/" + topicFilter
-		b.router.Subscribe(shareClientID, topicFilter, qos, opts) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-
-		b.logOp("shared_subscribe",
-			slog.String("client_id", s.ID),
-			slog.String("share_name", shareName),
-			slog.String("topic_filter", topicFilter))
-	} else if !topics.IsShared(filter) {
-		// Normal subscription
-		b.router.Subscribe(s.ID, filter, qos, opts) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-	}
-
-	b.telemetry.stats.IncrementSubscriptions()
-
-	// Record metrics
-	if b.telemetry.metrics != nil {
-		b.telemetry.metrics.RecordSubscriptionAdded()
-	}
+	b.routeSubscription(s.ID, filter, qos, opts)
 
 	sub := &storage.Subscription{
 		ClientID: s.ID,
@@ -109,7 +85,7 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 		}
 	}
 
-	s.AddSubscription(filter, opts)
+	b.addToSession(s, filter, opts)
 
 	// Webhook: subscription created
 	if b.telemetry.webhooks != nil {
@@ -129,6 +105,59 @@ func (b *Broker) subscribe(s *session.Session, filter string, qos byte, opts sto
 	}
 
 	return nil
+}
+
+// addToSession records a subscription on its session. Only one the session did
+// not have yet counts as added: a client may subscribe to a filter repeatedly.
+func (b *Broker) addToSession(s *session.Session, filter string, opts storage.SubscribeOptions) {
+	if !s.AddSubscription(filter, opts) {
+		return
+	}
+	b.telemetry.stats.IncrementSubscriptions()
+	if b.telemetry.metrics != nil {
+		b.telemetry.metrics.RecordSubscriptionAdded()
+	}
+}
+
+// removeFromSession undoes addToSession.
+func (b *Broker) removeFromSession(s *session.Session, filter string) {
+	if !s.RemoveSubscription(filter) {
+		return
+	}
+	b.telemetry.stats.DecrementSubscriptions()
+	if b.telemetry.metrics != nil {
+		b.telemetry.metrics.RecordSubscriptionRemoved()
+	}
+}
+
+// routeSubscription makes local publishes reach a subscription. A member of a
+// share group joins the group, and the router holds one entry for the group.
+func (b *Broker) routeSubscription(clientID, filter string, qos byte, opts storage.SubscribeOptions) {
+	if topics.IsShared(filter) {
+		if !b.sharedSubs.Subscribe(clientID, filter, qos) {
+			return // Not the first member, so the group is routed already.
+		}
+		clientID, filter = shareGroupRoute(filter)
+	}
+	b.router.Subscribe(clientID, filter, qos, opts) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
+}
+
+// unrouteSubscription undoes routeSubscription.
+func (b *Broker) unrouteSubscription(clientID, filter string) {
+	if topics.IsShared(filter) {
+		if !b.sharedSubs.Unsubscribe(clientID, filter) {
+			return // The group has other members.
+		}
+		clientID, filter = shareGroupRoute(filter)
+	}
+	b.router.Unsubscribe(clientID, filter) //nolint:errcheck // best-effort cleanup on unsubscribe
+}
+
+// shareGroupRoute returns the client ID and topic filter a share group has in
+// the router.
+func shareGroupRoute(filter string) (clientID, topicFilter string) {
+	shareName, topicFilter, _ := topics.ParseShared(filter)
+	return "$share/" + shareName + "/" + topicFilter, topicFilter
 }
 
 // unsubscribeInternal removes a subscription for a session (internal domain method).
@@ -151,28 +180,7 @@ func (b *Broker) unsubscribeInternal(s *session.Session, filter string) error {
 		return b.queueManager.Unsubscribe(ctx, queueName, pattern, s.ID, groupID)
 	}
 
-	// Check if this is a shared subscription
-	if b.sharedSubs.Unsubscribe(s.ID, filter) {
-		// If group became empty, unsubscribe from router
-		shareName, topicFilter, _ := topics.ParseShared(filter)
-		shareClientID := "$share/" + shareName + "/" + topicFilter
-		b.router.Unsubscribe(shareClientID, topicFilter) //nolint:errcheck // best-effort cleanup on shared subscription removal
-
-		b.logOp("shared_unsubscribe",
-			slog.String("client_id", s.ID),
-			slog.String("share_name", shareName),
-			slog.String("topic_filter", topicFilter))
-	} else if !topics.IsShared(filter) {
-		// Normal unsubscribe
-		b.router.Unsubscribe(s.ID, filter) //nolint:errcheck // best-effort cleanup on unsubscribe
-	}
-
-	b.telemetry.stats.DecrementSubscriptions()
-
-	// Record metrics
-	if b.telemetry.metrics != nil {
-		b.telemetry.metrics.RecordSubscriptionRemoved()
-	}
+	b.unrouteSubscription(s.ID, filter)
 
 	if err := b.stores.subscriptions.Remove(s.ID, filter); err != nil {
 		return fmt.Errorf("failed to remove subscription: %w", err)
@@ -186,7 +194,7 @@ func (b *Broker) unsubscribeInternal(s *session.Session, filter string) error {
 		}
 	}
 
-	s.RemoveSubscription(filter)
+	b.removeFromSession(s, filter)
 
 	// Webhook: subscription removed
 	if b.telemetry.webhooks != nil {

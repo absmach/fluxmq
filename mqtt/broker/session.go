@@ -4,7 +4,6 @@
 package broker
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -23,7 +22,6 @@ import (
 	clusterv1 "github.com/absmach/fluxmq/pkg/proto/cluster/v1"
 	"github.com/absmach/fluxmq/storage"
 	"github.com/absmach/fluxmq/storage/messages"
-	"github.com/absmach/fluxmq/topics"
 )
 
 // CreateSession creates a new session or returns an existing one.
@@ -814,17 +812,9 @@ func (b *Broker) deleteStoredMessages(clientID string) error {
 func (b *Broker) dropSessionLocked(ctx context.Context, s *session.Session, releaseOwnership bool) {
 	b.sessionsMap.Delete(s.ID)
 
-	subs := s.GetSubscriptions()
-	for filter := range subs {
-		if topics.IsShared(filter) {
-			if b.sharedSubs.Unsubscribe(s.ID, filter) {
-				shareName, topicFilter, _ := topics.ParseShared(filter)
-				shareClientID := "$share/" + shareName + "/" + topicFilter
-				b.router.Unsubscribe(shareClientID, topicFilter) //nolint:errcheck // best-effort cleanup during session destroy
-			}
-		} else {
-			b.router.Unsubscribe(s.ID, filter) //nolint:errcheck // best-effort cleanup during session destroy
-		}
+	for filter := range s.GetSubscriptions() {
+		b.unrouteSubscription(s.ID, filter)
+		b.removeFromSession(s, filter) //nolint:contextcheck // recording the metric takes no context
 	}
 
 	if b.cluster != nil {
@@ -1122,11 +1112,8 @@ func (b *Broker) restoreSessionFromStorage(s *session.Session, clientID string, 
 	}
 
 	for _, sub := range subs {
-		// Add to local router (critical for message routing!)
-		b.router.Subscribe(s.ID, sub.Filter, sub.QoS, sub.Options) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-
-		// Add to session
-		s.AddSubscription(sub.Filter, sub.Options)
+		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
+		b.addToSession(s, sub.Filter, sub.Options)
 
 		// Add to local subscription storage
 		if err := b.stores.subscriptions.Add(sub); err != nil {
@@ -1195,14 +1182,7 @@ func willFromTakeover(clientID string, state *clusterv1.SessionState) *storage.W
 		return nil
 	}
 
-	return &storage.WillMessage{
-		ClientID: clientID,
-		Topic:    state.Will.Topic,
-		Payload:  bytes.Clone(state.Will.Payload),
-		QoS:      byte(state.Will.Qos),
-		Retain:   state.Will.Retain,
-		Delay:    state.Will.Delay,
-	}
+	return cluster.WillFromProto(clientID, state.Will)
 }
 
 // restoreQueueFromTakeover restores offline queue from takeover state.
@@ -1234,26 +1214,14 @@ func (b *Broker) restoreSubscriptionsFromTakeover(s *session.Session, state *clu
 		return nil
 	}
 
-	for _, sub := range state.Subscriptions {
-		opts := storage.SubscribeOptions{
-			NoLocal:           false,
-			RetainAsPublished: false,
-			RetainHandling:    0,
-		}
+	for _, transferred := range state.Subscriptions {
+		sub := cluster.SubscriptionFromProto(s.ID, transferred)
 
-		// Add to local router
-		b.router.Subscribe(s.ID, sub.Filter, byte(sub.Qos), opts) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-
-		// Add to session
-		s.AddSubscription(sub.Filter, opts)
+		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
+		b.addToSession(s, sub.Filter, sub.Options)
 
 		// Add to local subscription storage
-		if err := b.stores.subscriptions.Add(&storage.Subscription{
-			ClientID: s.ID,
-			Filter:   sub.Filter,
-			QoS:      byte(sub.Qos),
-			Options:  opts,
-		}); err != nil {
+		if err := b.stores.subscriptions.Add(sub); err != nil {
 			b.logError("restore_subscription", err, slog.String("filter", sub.Filter))
 			continue
 		}
@@ -1263,7 +1231,7 @@ func (b *Broker) restoreSubscriptionsFromTakeover(s *session.Session, state *clu
 		// discover the subscriber after takeover.
 		if b.cluster != nil {
 			ctx := context.Background()
-			if err := b.cluster.AddSubscription(ctx, s.ID, sub.Filter, byte(sub.Qos), opts); err != nil {
+			if err := b.cluster.AddSubscription(ctx, s.ID, sub.Filter, sub.QoS, sub.Options); err != nil {
 				return fmt.Errorf("failed to restore subscription in cluster: %w", err)
 			}
 		}
@@ -1309,10 +1277,7 @@ func (b *Broker) GetSessionStateAndClose(ctx context.Context, clientID string, i
 		subs, err := b.stores.subscriptions.GetForClient(s.ID)
 		if err == nil {
 			for _, sub := range subs {
-				state.Subscriptions = append(state.Subscriptions, &clusterv1.Subscription{
-					Filter: sub.Filter,
-					Qos:    uint32(sub.QoS),
-				})
+				state.Subscriptions = append(state.Subscriptions, cluster.SubscriptionToProto(sub))
 			}
 		}
 	}
@@ -1334,7 +1299,7 @@ func (b *Broker) GetSessionStateAndClose(ctx context.Context, clientID string, i
 	}
 
 	// Capture queued messages
-	for _, msg := range s.OfflineQueue().Drain() {
+	for _, msg := range s.OfflineQueue().Snapshot() {
 		encoded, err := message.MarshalBinary(msg)
 		if err != nil {
 			b.logError("capture_offline_queue", err, slog.String("topic", msg.Topic))
@@ -1359,13 +1324,7 @@ func (b *Broker) GetSessionStateAndClose(ctx context.Context, clientID string, i
 		will = storedWill
 	}
 	if will != nil {
-		state.Will = &clusterv1.WillMessage{
-			Topic:   will.Topic,
-			Payload: bytes.Clone(will.Payload),
-			Qos:     uint32(will.QoS),
-			Retain:  will.Retain,
-			Delay:   will.Delay,
-		}
+		state.Will = cluster.WillToProto(will)
 	}
 
 	// Detach while the client-ID lock still protects the old owner, then notify
