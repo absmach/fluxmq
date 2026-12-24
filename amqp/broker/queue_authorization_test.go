@@ -21,6 +21,7 @@ const (
 	ownQueue     = "own"
 	foreignQueue = "foreign"
 	ownExchange  = "ex"
+	queueTypeArg = "x-queue-type"
 )
 
 // publishACL authenticates everyone, permits every subscription, and permits
@@ -98,7 +99,7 @@ func TestExchangeBindRequiresPublishPermission(t *testing.T) {
 }
 
 func streamArgs(maxAge string) amqp091.Table {
-	return amqp091.Table{"x-queue-type": string(qtypes.QueueTypeStream), "x-max-age": maxAge}
+	return amqp091.Table{queueTypeArg: string(qtypes.QueueTypeStream), "x-max-age": maxAge}
 }
 
 func TestRedeclareNeedsPublishPermissionToChangeQueue(t *testing.T) {
