@@ -108,24 +108,22 @@ func (h *v5Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 
 	var will *storage.WillMessage
 	if p.WillFlag {
-		if err := topics.ValidateTopicName(p.WillTopic); err != nil {
-			h.broker.telemetry.stats.IncrementProtocolErrors()
-			sendV5ConnAck(conn, false, v5.ConnAckTopicNameInvalid, nil) //nolint:errcheck // best-effort rejection reply before closing
-			conn.Close()
-			return ErrTopicInvalid
-		}
 		// Note: Will payload is stored as []byte in storage.WillMessage
 		//nolint:godox // TODO: Consider zero-copy for will messages in future
 		will = &storage.WillMessage{
-			ClientID:   clientID,
-			Topic:      p.WillTopic,
-			Payload:    p.WillPayload,
-			QoS:        p.WillQoS,
-			Retain:     p.WillRetain,
-			Properties: setOriginProperties(nil, externalID),
+			ClientID: clientID,
+			Topic:    p.WillTopic,
+			Payload:  p.WillPayload,
+			QoS:      p.WillQoS,
+			Retain:   p.WillRetain,
 		}
 		if p.WillProperties != nil && p.WillProperties.WillDelayInterval != nil {
 			will.Delay = *p.WillProperties.WillDelayInterval
+		}
+		if err := h.broker.admitWill(ctx, will, externalID); err != nil {
+			sendV5ConnAck(conn, false, v5WillRefusalCode(err), nil) //nolint:errcheck // best-effort rejection reply before closing
+			conn.Close()
+			return err
 		}
 	}
 
@@ -236,6 +234,22 @@ func (h *v5Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 	h.broker.deliverBacklog(ctx, s, conn, epoch, sessionPresent, h.deliverOfflineMessages)
 
 	return h.broker.runSession(ctx, h, s, conn, epoch, time.Duration(p.KeepAlive)*time.Second)
+}
+
+// v5WillRefusalCode maps an admitWill error to a CONNACK reason code.
+func v5WillRefusalCode(err error) byte {
+	switch {
+	case errors.Is(err, ErrTopicInvalid):
+		return v5.ConnAckTopicNameInvalid
+	case errors.Is(err, ErrQoSNotSupported):
+		return v5.ConnAckQoSNotSupported
+	case errors.Is(err, ErrPacketTooLarge):
+		return v5.ConnAckPacketTooLarge
+	case errors.Is(err, ErrNotAuthorized):
+		return v5.ConnAckNotAuthorized
+	default:
+		return v5.ConnAckImplementationSpecificError
+	}
 }
 
 // HandlePublish handles PUBLISH packets.

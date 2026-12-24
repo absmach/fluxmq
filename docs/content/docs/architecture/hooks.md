@@ -53,6 +53,10 @@ Broker routing, storage, delivery
 Protocol names used in configuration are `mqtt`, `http`, `coap`, `amqp`, and
 `amqp091`.
 
+An MQTT Will passes `auth_on_publish` and publish authorization when the client
+connects, not when the Will is published. A client that may not publish its Will
+is refused in the CONNACK.
+
 ## Configuration
 
 Set `hooks.url` to enable blocking hooks. The URL is the base address for the
