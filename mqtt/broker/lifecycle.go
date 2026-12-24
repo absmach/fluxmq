@@ -383,6 +383,11 @@ func (b *Broker) closeSession(ctx context.Context, s *session.Session) {
 	sessionLock.Lock()
 	defer sessionLock.Unlock()
 
+	// Another node may have taken the session over since the close began. It is
+	// that node's now, and a record left here would bring it back after a restart.
+	if b.sessionsMap.Get(s.ID) != s {
+		return
+	}
 	// A disconnect callback still waiting for the lock finds the session gone.
 	b.sessionsMap.Delete(s.ID)
 

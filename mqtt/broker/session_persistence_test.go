@@ -216,3 +216,40 @@ func TestCloseQueuesWillForPersistentSubscriber(t *testing.T) {
 
 	assert.Equal(t, []string{"gone"}, queuedPayloads(resumeSession(t, newPersistenceBroker(t, store), 3600)))
 }
+
+// disconnectHook runs a function for each client that disconnected.
+type disconnectHook func(clientID string)
+
+func (h disconnectHook) OnDisconnect(_ context.Context, clientID, _ string) error {
+	h(clientID)
+	return nil
+}
+func (disconnectHook) OnConnect(context.Context, string, string, string) error       { return nil }
+func (disconnectHook) OnSubscribe(context.Context, string, string, byte) error       { return nil }
+func (disconnectHook) OnUnsubscribe(context.Context, string, string) error           { return nil }
+func (disconnectHook) OnPublish(context.Context, string, string, byte, []byte) error { return nil }
+func (disconnectHook) Close() error                                                  { return nil }
+
+// A client that a closing broker disconnects may resume on another node before
+// the broker is done. Its session is that node's from then on.
+func TestCloseDoesNotStoreSessionTakenOverMeanwhile(t *testing.T) {
+	store := memory.New()
+	b := newPersistenceBroker(t, store)
+	s := resumeSession(t, b, 3600)
+	connectSession(t, s)
+	deliver(t, b, s, inflightBody)
+	b.SetEventHook(disconnectHook(func(clientID string) {
+		state, err := b.GetSessionStateAndClose(context.Background(), clientID, nil)
+		require.NoError(t, err)
+		require.NotNil(t, state)
+		assert.Len(t, state.InflightMessages, 1)
+	}))
+	require.NoError(t, b.Close())
+
+	stored, err := store.Sessions().List()
+	require.NoError(t, err)
+	assert.Empty(t, stored)
+	msgs, err := store.Messages().List(persistedClient)
+	require.NoError(t, err)
+	assert.Empty(t, msgs)
+}
