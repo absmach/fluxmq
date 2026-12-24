@@ -446,3 +446,69 @@ func TestAdapterReportsPersistedFiltersThatCannotMatch(t *testing.T) {
 		t.Fatalf("FindMatchingQueues = %v, want [legacy]", matched)
 	}
 }
+
+// A queue or group created again under an old name starts from nothing, also
+// when the broker restarted in between.
+func TestAdapter_RecreatedGroupStartsClean(t *testing.T) {
+	ctx := context.Background()
+	const queueName, groupID = "q1", "g1"
+	createQueue := func(t *testing.T, a *Adapter) {
+		require.NoError(t, a.CreateQueue(ctx, types.DefaultQueueConfig(queueName, "$queue/q1/#")))
+	}
+	createGroup := func(t *testing.T, a *Adapter) {
+		require.NoError(t, a.CreateConsumerGroup(ctx, types.NewConsumerGroupState(queueName, groupID, "")))
+	}
+	cases := []struct {
+		name     string
+		remove   func(*testing.T, *Adapter)
+		recreate func(*testing.T, *Adapter)
+	}{
+		{
+			name: "queue deleted",
+			remove: func(t *testing.T, a *Adapter) {
+				require.NoError(t, a.DeleteQueue(ctx, queueName))
+			},
+			recreate: createQueue,
+		},
+		{
+			name: "group deleted",
+			remove: func(t *testing.T, a *Adapter) {
+				require.NoError(t, a.DeleteConsumerGroup(ctx, queueName, groupID))
+			},
+			recreate: func(*testing.T, *Adapter) {},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			adapter, err := NewAdapter(dir, DefaultAdapterConfig())
+			require.NoError(t, err)
+			createQueue(t, adapter)
+			createGroup(t, adapter)
+			_, err = adapter.Append(ctx, queueName, queueEnvelope("1", "$queue/q1/a", []byte("a")))
+			require.NoError(t, err)
+			require.NoError(t, adapter.AddPendingEntry(ctx, queueName, groupID, &types.PendingEntry{
+				ConsumerID: "c1", ClaimedAt: time.Now(), DeliveryCount: 1,
+			}))
+			require.NoError(t, adapter.UpdateCursor(ctx, queueName, groupID, 1))
+
+			tc.remove(t, adapter)
+			require.NoError(t, adapter.Close())
+			adapter, err = NewAdapter(dir, DefaultAdapterConfig())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = adapter.Close() })
+			tc.recreate(t, adapter)
+
+			groups, err := adapter.ListConsumerGroups(ctx, queueName)
+			require.NoError(t, err)
+			assert.Empty(t, groups)
+
+			createGroup(t, adapter)
+			group, err := adapter.GetConsumerGroup(ctx, queueName, groupID)
+			require.NoError(t, err)
+			assert.Zero(t, group.CursorView().Cursor)
+			assert.Zero(t, group.PendingCount())
+		})
+	}
+}
