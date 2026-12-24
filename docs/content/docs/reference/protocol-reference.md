@@ -58,6 +58,8 @@ See [MQTT client](/clients/mqtt) for usage examples.
 
 Clients must re-declare exchanges and bindings on every new connection. If your application depends on exchanges being shared across connections, use direct `$queue/` routing keys with the default exchange instead.
 
+Binding a queue requires permission to publish to it, by name or as `$queue/<queue>`. So does redeclaring an existing queue with different settings, since that changes the queue for everyone. Without it the channel is closed with `ACCESS_REFUSED`.
+
 See [Durable Queues — AMQP 0.9.1](/messaging/durable-queues#amqp-091) for full details.
 
 ## AMQP 1.0

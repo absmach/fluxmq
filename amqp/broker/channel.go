@@ -1231,6 +1231,10 @@ func (ch *Channel) handleExchangeDelete(m *codec.ExchangeDelete) error {
 func (ch *Channel) handleExchangeBind(m *codec.ExchangeBind) error {
 	m.Source = normalizeExchange(m.Source)
 	m.Destination = normalizeExchange(m.Destination)
+	if !ch.mayWriteQueue(m.Destination) {
+		return ch.sendChannelClose(codec.AccessRefused,
+			"bind not authorized", codec.ClassExchange, codec.MethodExchangeBind)
+	}
 	ch.exchangeMu.Lock()
 	ch.bindings = append(ch.bindings, binding{
 		queue:      m.Destination,
@@ -1291,6 +1295,46 @@ func (ch *Channel) queueExists(name string) bool {
 	return err == nil && cfg != nil
 }
 
+// mayWriteQueue reports whether the client may publish to a queue. Binding a
+// queue directs the client's publishes into it, and redeclaring one can change
+// how long its messages live, so both take the permission a direct publish
+// would. The queue may be addressed by name or by queue topic; either one
+// being permitted is enough. A hook that would send such a publish elsewhere
+// does not permit writing to this queue.
+//
+// Local principals are authorized before a method is handled and never reach
+// this check.
+func (ch *Channel) mayWriteQueue(name string) bool {
+	clientID := PrefixedClientID(ch.conn.connID)
+	auth := ch.conn.connectionPolicy().externalAuth
+	for _, address := range []string{name, ch.conn.broker.routeResolver.QueueTopic(name)} {
+		req, ok := ch.conn.applyHook(ch.conn.publishContext(), corebroker.BlockingHookRequest{
+			Hook:       corebroker.HookAuthOnPublish,
+			ClientID:   clientID,
+			ExternalID: ch.conn.externalID(),
+			Topic:      address,
+		})
+		if !ok || req.Topic != address {
+			continue
+		}
+		if auth == nil || auth.CanPublishIdentity(ch.conn.publishContext(), ch.conn.authorizationIdentity(), address) {
+			return true
+		}
+	}
+	ch.conn.logger.Warn("queue write denied", "client_id", clientID, "queue", name)
+	return false
+}
+
+// redeclareChanges reports whether redeclaring a queue changes any of the
+// settings a declare can set. Only then does it need permission and a save.
+func redeclareChanges(before, after *qtypes.QueueConfig) bool {
+	return before.Type != after.Type ||
+		before.Retention != after.Retention ||
+		before.MessageTTL != after.MessageTTL ||
+		before.Durable != after.Durable ||
+		before.ExpiresAfter != after.ExpiresAfter
+}
+
 func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 	if m.Passive {
 		if !ch.queueExists(m.Queue) {
@@ -1346,25 +1390,33 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 					"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
 			}
 			if existing, getErr := qm.GetQueue(context.Background(), m.Queue); getErr == nil && existing != nil {
-				existing.Type = qtypes.QueueType(queueType)
+				// redeclareChanges must compare every field set here.
+				updated := *existing
+				updated.Type = qtypes.QueueType(queueType)
 				if queueType == string(qtypes.QueueTypeStream) {
-					existing.Retention = cfg.Retention
+					updated.Retention = cfg.Retention
 				}
 				if ttl, ok := extractMessageTTL(m.Arguments); ok {
-					existing.MessageTTL = ttl
+					updated.MessageTTL = ttl
 				}
 				if !m.Durable {
-					existing.Durable = false
-					if existing.ExpiresAfter == 0 {
-						existing.ExpiresAfter = 5 * time.Minute
+					updated.Durable = false
+					if updated.ExpiresAfter == 0 {
+						updated.ExpiresAfter = 5 * time.Minute
 					}
 				}
-				if err := qm.UpdateQueue(context.Background(), *existing); err != nil {
-					if errors.Is(err, queuepkg.ErrProtectedQueueMutation) {
-						return ch.sendChannelClose(codec.PreconditionFailed,
-							"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
+				if redeclareChanges(existing, &updated) {
+					if !ch.mayWriteQueue(m.Queue) {
+						return ch.sendChannelClose(codec.AccessRefused,
+							"queue change not authorized", codec.ClassQueue, codec.MethodQueueDeclare)
 					}
-					ch.conn.logger.Warn("failed to update queue config", "queue", m.Queue, "error", err)
+					if err := qm.UpdateQueue(context.Background(), updated); err != nil {
+						if errors.Is(err, queuepkg.ErrProtectedQueueMutation) {
+							return ch.sendChannelClose(codec.PreconditionFailed,
+								"protected queue contract cannot be changed", codec.ClassQueue, codec.MethodQueueDeclare)
+						}
+						ch.conn.logger.Warn("failed to update queue config", "queue", m.Queue, "error", err)
+					}
 				}
 			}
 		}
@@ -1391,6 +1443,10 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 
 func (ch *Channel) handleQueueBind(m *codec.QueueBind) error {
 	m.Exchange = normalizeExchange(m.Exchange)
+	if !ch.mayWriteQueue(m.Queue) {
+		return ch.sendChannelClose(codec.AccessRefused,
+			"bind not authorized", codec.ClassQueue, codec.MethodQueueBind)
+	}
 	ch.exchangeMu.Lock()
 	ch.bindings = append(ch.bindings, binding{
 		queue:      m.Queue,
