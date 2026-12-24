@@ -32,11 +32,6 @@ import (
 )
 
 const (
-	// MQTT-specific prefixes.
-	willPrefix     = "/mqtt/wills/"
-	retainedPrefix = "/mqtt/retained/"
-
-	// Protocol-agnostic prefixes.
 	subscriptionsPrefix  = "/subscriptions/"
 	sessionsPrefix       = "/sessions/"
 	queueConsumersPrefix = "/queue-consumers/"
@@ -159,12 +154,6 @@ type EtcdCluster struct {
 	forwardBatcher         *nodeBatcher[*clusterv1.ForwardPublishRequest]
 	queueBatcher           *nodeBatcher[QueueDelivery]
 
-	// Local retained message cache for fast wildcard matching (deprecated, use hybridRetained).
-	// retainedCacheRev: see subCacheRev.
-	retainedCache    map[string]*message.Envelope // key: topic
-	retainedCacheRev int64
-	retainedCacheMu  sync.RWMutex
-
 	// Hybrid storage
 	localStore     storage.Store  // BadgerDB for local payload storage
 	hybridRetained *RetainedStore // Hybrid retained store
@@ -209,6 +198,9 @@ type TransportTLSConfig struct {
 func NewEtcdCluster(cfg *EtcdConfig, localStore storage.Store, logger *slog.Logger) (*EtcdCluster, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("etcd cluster configuration is required")
+	}
+	if localStore == nil {
+		return nil, ErrNoLocalStoreConfigured
 	}
 	if !isLoopbackAddress(cfg.ClientAddr) {
 		return nil, fmt.Errorf("embedded etcd client address must be loopback-only")
@@ -334,7 +326,6 @@ func NewEtcdCluster(cfg *EtcdConfig, localStore storage.Store, logger *slog.Logg
 		queueConsumersAll:     make(map[string]*QueueConsumerInfo),
 		queueConsumersByQueue: make(map[string]map[string]*QueueConsumerInfo),
 		queueConsumersByGroup: make(map[string]map[string]map[string]*QueueConsumerInfo),
-		retainedCache:         make(map[string]*message.Envelope),
 		localStore:            localStore,
 		leasedKeys:            make(map[string]string),
 		startedAt:             time.Now(),
@@ -393,30 +384,28 @@ func NewEtcdCluster(cfg *EtcdConfig, localStore storage.Store, logger *slog.Logg
 	}
 
 	// Initialize hybrid retained store
-	if localStore != nil {
-		threshold := cfg.HybridRetainedSizeThreshold
-		if threshold <= 0 {
-			threshold = 1024 // Default to 1KB if not configured
-		}
-		c.hybridRetained = NewRetainedStore(
-			cfg.NodeID,
-			localStore.Retained(),
-			client,
-			c.transport,
-			threshold,
-			logger,
-		)
-
-		// Initialize hybrid will store using same threshold
-		c.hybridWill = NewWillStore(
-			cfg.NodeID,
-			localStore.Wills(),
-			client,
-			c.transport,
-			threshold,
-			logger,
-		)
+	threshold := cfg.HybridRetainedSizeThreshold
+	if threshold <= 0 {
+		threshold = 1024 // Default to 1KB if not configured
 	}
+	c.hybridRetained = NewRetainedStore(
+		cfg.NodeID,
+		localStore.Retained(),
+		client,
+		c.transport,
+		threshold,
+		logger,
+	)
+
+	// Initialize hybrid will store using same threshold
+	c.hybridWill = NewWillStore(
+		cfg.NodeID,
+		localStore.Wills(),
+		client,
+		c.transport,
+		threshold,
+		logger,
+	)
 
 	return c, nil
 }
@@ -512,18 +501,6 @@ func (c *EtcdCluster) Start() error {
 		c.watchNodeMetadata()
 	}()
 
-	// Load retained message cache on startup
-	if err := c.loadRetainedCache(); err != nil {
-		c.logger.Warn("failed to load retained cache", slog.String("error", err.Error()))
-	}
-
-	// Start watching for retained message changes
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
-		c.watchRetained()
-	}()
-
 	// Start gRPC transport if configured
 	if c.transport != nil {
 		if err := c.transport.Start(); err != nil {
@@ -596,12 +573,8 @@ func (c *EtcdCluster) Stop() error {
 
 	// Stop hybrid store watchers before closing the etcd client so they
 	// don't keep retrying against a closed client.
-	if c.hybridRetained != nil {
-		c.hybridRetained.Close() //nolint:errcheck // best-effort shutdown
-	}
-	if c.hybridWill != nil {
-		c.hybridWill.Close() //nolint:errcheck // best-effort shutdown
-	}
+	c.hybridRetained.Close() //nolint:errcheck // best-effort shutdown
+	c.hybridWill.Close()     //nolint:errcheck // best-effort shutdown
 
 	// Stop gRPC transport
 	if c.transport != nil {
@@ -943,104 +916,6 @@ func (c *EtcdCluster) WaitForLeader(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 			// Check again
-		}
-	}
-}
-
-// loadRetainedCache loads all retained messages from etcd into the local cache.
-func (c *EtcdCluster) loadRetainedCache() error {
-	ctx := context.Background()
-	resp, err := c.client.Get(ctx, retainedPrefix, clientv3.WithPrefix())
-	if err != nil {
-		return fmt.Errorf("failed to load retained messages: %w", err)
-	}
-
-	// Rebuild from scratch so reloads after watch interruptions also evict
-	// entries whose delete events were missed.
-	fresh := make(map[string]*message.Envelope, len(resp.Kvs))
-	for _, kv := range resp.Kvs {
-		msg, err := message.UnmarshalBinary(kv.Value)
-		if err != nil {
-			c.logger.Warn("failed to unmarshal retained message during cache load", slog.String("error", err.Error()))
-			continue
-		}
-
-		// Extract topic from key (remove prefix)
-		topic := strings.TrimPrefix(string(kv.Key), retainedPrefix)
-		fresh[topic] = msg
-	}
-
-	c.retainedCacheMu.Lock()
-	previous := c.retainedCache
-	c.retainedCache = fresh
-	c.retainedCacheRev = resp.Header.Revision
-	c.retainedCacheMu.Unlock()
-	for _, envelope := range previous {
-		message.Release(envelope)
-	}
-
-	c.logger.Info("loaded retained messages into cache", slog.Int("count", len(fresh)))
-	return nil
-}
-
-// watchRetained watches etcd for retained message changes and updates the local cache.
-func (c *EtcdCluster) watchRetained() {
-	for {
-		c.retainedCacheMu.RLock()
-		rev := c.retainedCacheRev
-		c.retainedCacheMu.RUnlock()
-		watchCh := c.client.Watch(c.lifecycleCtx, retainedPrefix, prefixWatchOpts(rev)...)
-
-		for {
-			select {
-			case <-c.stopCh:
-				return
-			case watchResp, ok := <-watchCh:
-				if !ok {
-					if c.lifecycleCtx.Err() != nil {
-						return
-					}
-					c.logger.Warn("retained watch channel closed, reloading cache")
-					if err := c.loadRetainedCache(); err != nil {
-						c.logger.Error("failed to reload retained messages", slog.String("error", err.Error()))
-					}
-					goto restart
-				}
-				if watchResp.Err() != nil {
-					c.logger.Error("retained watch error", slog.String("error", watchResp.Err().Error()))
-					if err := c.loadRetainedCache(); err != nil {
-						c.logger.Error("failed to reload retained messages", slog.String("error", err.Error()))
-					}
-					goto restart
-				}
-
-				c.retainedCacheMu.Lock()
-				for _, event := range watchResp.Events {
-					topic := strings.TrimPrefix(string(event.Kv.Key), retainedPrefix)
-
-					switch event.Type {
-					case clientv3.EventTypePut:
-						msg, err := message.UnmarshalBinary(event.Kv.Value)
-						if err != nil {
-							c.logger.Warn("failed to unmarshal retained message", slog.String("error", err.Error()))
-							continue
-						}
-						message.Release(c.retainedCache[topic])
-						c.retainedCache[topic] = msg
-
-					case clientv3.EventTypeDelete:
-						message.Release(c.retainedCache[topic])
-						delete(c.retainedCache, topic)
-					}
-				}
-				c.retainedCacheMu.Unlock()
-			}
-		}
-	restart:
-		select {
-		case <-c.stopCh:
-			return
-		case <-time.After(time.Second):
 		}
 	}
 }
@@ -1842,165 +1717,12 @@ func (c *EtcdCluster) RoutePublishToClient(ctx context.Context, nodeID, clientID
 
 // Retained returns the cluster-wide retained message store.
 func (c *EtcdCluster) Retained() storage.RetainedStore {
-	// Return hybrid retained store if available, otherwise fall back to old implementation
-	if c.hybridRetained != nil {
-		return c.hybridRetained
-	}
-	return &etcdRetainedStore{logger: c.logger, client: c.client, cluster: c}
+	return c.hybridRetained
 }
 
 // Wills returns the cluster-wide will message store.
 func (c *EtcdCluster) Wills() storage.WillStore {
-	// Return hybrid will store if available, otherwise fall back to old implementation
-	if c.hybridWill != nil {
-		return c.hybridWill
-	}
-	return &etcdWillStore{logger: c.logger, client: c.client}
-}
-
-// etcdRetainedStore implements storage.RetainedStore using etcd.
-type etcdRetainedStore struct {
-	logger  *slog.Logger
-	client  *clientv3.Client
-	cluster *EtcdCluster
-}
-
-func (s *etcdRetainedStore) Set(ctx context.Context, topic string, msg *message.Envelope) error {
-	key := retainedPrefix + topic
-
-	// Empty payload means delete
-	if len(msg.PayloadBytes()) == 0 {
-		return s.Delete(ctx, topic)
-	}
-
-	data, err := message.MarshalBinary(msg)
-	if err != nil {
-		return fmt.Errorf("failed to marshal retained message: %w", err)
-	}
-
-	_, err = s.client.Put(ctx, key, string(data))
-	return err
-}
-
-func (s *etcdRetainedStore) Get(ctx context.Context, topic string) (*message.Envelope, error) {
-	key := retainedPrefix + topic
-
-	resp, err := s.client.Get(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(resp.Kvs) == 0 {
-		return nil, storage.ErrNotFound
-	}
-
-	msg, err := message.UnmarshalBinary(resp.Kvs[0].Value)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal retained message: %w", err)
-	}
-
-	return msg, nil
-}
-
-func (s *etcdRetainedStore) Delete(ctx context.Context, topic string) error {
-	key := retainedPrefix + topic
-	_, err := s.client.Delete(ctx, key)
-	return err
-}
-
-func (s *etcdRetainedStore) Match(ctx context.Context, filter string) ([]*message.Envelope, error) {
-	// Use local cache for fast wildcard matching instead of etcd scan
-	s.cluster.retainedCacheMu.RLock()
-	defer s.cluster.retainedCacheMu.RUnlock()
-
-	var matched []*message.Envelope
-	for topic, msg := range s.cluster.retainedCache {
-		if topicMatchesFilter(topic, filter) {
-			// Create a copy to avoid returning cached pointers
-			matched = append(matched, msg.Clone())
-		}
-	}
-
-	return matched, nil
-}
-
-// etcdWillStore implements storage.WillStore using etcd.
-type etcdWillStore struct {
-	logger *slog.Logger
-	client *clientv3.Client
-}
-
-type etcdWillEntry struct {
-	Will           *storage.WillMessage `json:"will"`
-	DisconnectedAt time.Time            `json:"disconnected_at"`
-}
-
-func (s *etcdWillStore) Set(ctx context.Context, clientID string, will *storage.WillMessage) error {
-	key := willPrefix + clientID
-
-	entry := etcdWillEntry{
-		Will:           will,
-		DisconnectedAt: time.Now(),
-	}
-
-	data, err := json.Marshal(entry)
-	if err != nil {
-		return fmt.Errorf("failed to marshal will message: %w", err)
-	}
-
-	_, err = s.client.Put(ctx, key, string(data))
-	return err
-}
-
-func (s *etcdWillStore) Get(ctx context.Context, clientID string) (*storage.WillMessage, error) {
-	key := willPrefix + clientID
-
-	resp, err := s.client.Get(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(resp.Kvs) == 0 {
-		return nil, storage.ErrNotFound
-	}
-
-	var entry etcdWillEntry
-	if err := json.Unmarshal(resp.Kvs[0].Value, &entry); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal will message: %w", err)
-	}
-
-	return entry.Will, nil
-}
-
-func (s *etcdWillStore) Delete(ctx context.Context, clientID string) error {
-	key := willPrefix + clientID
-	_, err := s.client.Delete(ctx, key)
-	return err
-}
-
-func (s *etcdWillStore) GetPending(ctx context.Context, before time.Time) ([]*storage.WillMessage, error) {
-	resp, err := s.client.Get(ctx, willPrefix, clientv3.WithPrefix())
-	if err != nil {
-		return nil, err
-	}
-
-	var pending []*storage.WillMessage
-	for _, kv := range resp.Kvs {
-		var entry etcdWillEntry
-		if err := json.Unmarshal(kv.Value, &entry); err != nil {
-			s.logger.Warn("failed to unmarshal will entry", slog.String("error", err.Error()))
-			continue
-		}
-
-		if !entry.DisconnectedAt.IsZero() {
-			triggerTime := entry.DisconnectedAt.Add(time.Duration(entry.Will.Delay) * time.Second)
-			if triggerTime.Before(before) || triggerTime.Equal(before) {
-				pending = append(pending, entry.Will)
-			}
-		}
-	}
-
-	return pending, nil
+	return c.hybridWill
 }
 
 // SetMessageHandler sets the handler for incoming routed messages and session management.
@@ -2355,18 +2077,12 @@ func (c *EtcdCluster) GetSessionStateAndClose(ctx context.Context, clientID stri
 // GetRetainedMessage implements MessageHandler.GetRetainedMessage.
 // Fetches a retained message from the local BadgerDB store.
 func (c *EtcdCluster) GetRetainedMessage(ctx context.Context, topic string) (*message.Envelope, error) {
-	if c.localStore == nil {
-		return nil, ErrNoLocalStoreConfigured
-	}
 	return c.localStore.Retained().Get(ctx, topic)
 }
 
 // GetWillMessage implements MessageHandler.GetWillMessage.
 // Fetches a will message from the local BadgerDB store.
 func (c *EtcdCluster) GetWillMessage(ctx context.Context, clientID string) (*storage.WillMessage, error) {
-	if c.localStore == nil {
-		return nil, ErrNoLocalStoreConfigured
-	}
 	return c.localStore.Wills().Get(ctx, clientID)
 }
 

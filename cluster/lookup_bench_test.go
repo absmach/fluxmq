@@ -10,6 +10,7 @@ import (
 
 	"github.com/absmach/fluxmq/broker/router"
 	"github.com/absmach/fluxmq/storage"
+	"github.com/absmach/fluxmq/topics"
 )
 
 func buildSubscriptionBenchData(numClients, filtersPerClient int) (map[string]*storage.Subscription, *router.TrieRouter, []string) {
@@ -49,7 +50,7 @@ func buildSubscriptionBenchData(numClients, filtersPerClient int) (map[string]*s
 func legacyLinearSubscriberMatch(subCache map[string]*storage.Subscription, topic string) []*storage.Subscription {
 	matched := make([]*storage.Subscription, 0, 16)
 	for _, sub := range subCache {
-		if topicMatchesFilter(topic, sub.Filter) {
+		if topics.TopicMatch(sub.Filter, topic) {
 			matched = append(matched, sub)
 		}
 	}
