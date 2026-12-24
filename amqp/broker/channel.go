@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ import (
 
 // errChannelClosed reports a write refused because the channel was closed.
 var errChannelClosed = errors.New("amqp channel closed")
+
+var errNoQueueManager = errors.New("queue manager not configured")
 
 // consumer represents a Basic.Consume subscription on a channel.
 type consumer struct {
@@ -65,7 +68,6 @@ type binding struct {
 	queue      string
 	exchange   string
 	routingKey string
-	arguments  map[string]any
 }
 
 // Channel represents an AMQP 0.9.1 channel multiplexed over a connection.
@@ -726,10 +728,11 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		route := resolver.Resolve(topic)
 		switch route.Kind {
 		case corebroker.RouteQueueCommit:
-			ch.handleQueueCommit(route, header)
-			if ch.confirmMode {
-				ch.sendPublisherAck()
+			err := ch.handleQueueCommit(route, header)
+			if err != nil {
+				ch.conn.logger.Warn("queue commit failed", "queue", route.QueueName, "error", err)
 			}
+			ch.confirmPublish(err)
 			return
 		case corebroker.RouteQueue:
 			ch.handleQueuePublish(route.PublishTopic, body, props, clientID)
@@ -737,8 +740,9 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		case corebroker.RouteQueueMalformed:
 			// Publishing it would enqueue a message into the queue the client
 			// was trying to control.
-			ch.conn.logger.Warn("queue control verb is not the last level",
-				"topic", topic, "verb", route.ControlVerb)
+			err := fmt.Errorf("queue address %q: %s must be the last level", topic, route.ControlVerb)
+			ch.conn.logger.Warn("queue publish rejected", "error", err)
+			ch.confirmPublish(err)
 			return
 		case corebroker.RouteQueueAck:
 			// AMQP 0.9.1 does not use ack-via-publish; skip.
@@ -757,15 +761,6 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 	// Check if this targets a queue via exchange bindings
 	isQueuePublish := false
 	var publishErr error
-	ch.exchangeMu.RLock()
-	bindings := make([]binding, 0, len(ch.bindings))
-	for _, b := range ch.bindings {
-		if b.exchange == exchangeName {
-			bindings = append(bindings, b)
-		}
-	}
-	ch.exchangeMu.RUnlock()
-
 	bindingRoutingKey, checkExchangeBindings := routingKey, true
 	if exchangeName != "" && topic != originalTopic {
 		prefix := exchangeName + "/"
@@ -776,17 +771,17 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		}
 	}
 
-	for _, b := range bindings {
-		if checkExchangeBindings && ch.routingKeyMatches(b.routingKey, bindingRoutingKey, exchangeName) {
+	if checkExchangeBindings {
+		for _, queueName := range ch.boundQueues(exchangeName, bindingRoutingKey) {
 			// Route to the bound queue
 			qm := ch.conn.broker.queueManager
 			if qm != nil {
-				queueTopic := resolver.QueueTopic(b.queue, bindingRoutingKey)
+				queueTopic := resolver.QueueTopic(queueName, bindingRoutingKey)
 				queued := queuePublishEnvelope(queueTopic, body, props, message.SourceFromProperties(props))
 				err := qm.Publish(context.Background(), queued)
 				message.Release(queued)
 				if err != nil {
-					ch.conn.logger.Error("queue publish failed", "queue", b.queue, "error", err)
+					ch.conn.logger.Error("queue publish failed", "queue", queueName, "error", err)
 					publishErr = err
 				}
 			}
@@ -803,18 +798,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		return
 	}
 
-	// Publisher confirms. Without them a failed queue publish closes the
-	// channel, as it does on the direct queue path, rather than vanishing; in
-	// a transaction that also stops tx.commit from reporting success.
-	switch {
-	case ch.confirmMode && publishErr != nil:
-		ch.sendPublisherNack()
-	case ch.confirmMode:
-		ch.sendPublisherAck()
-	case publishErr != nil:
-		code, text := amqp091QueueError(publishErr)
-		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
-	}
+	ch.settleQueuePublish(publishErr)
 }
 
 // publishToPubSub delivers through the topic router and settles the publisher
@@ -828,40 +812,59 @@ func (ch *Channel) publishToPubSub(pubsubTopic string, body []byte, props map[st
 				ch.conn.logger.Error("router match failed", "topic", pubsubTopic, "error", err)
 			}
 			ch.sendBasicReturn(method, header, body)
-			if ch.confirmMode {
-				ch.sendPublisherAck()
-			}
+			ch.confirmPublish(nil)
 			return
 		}
 	}
 
-	publishFailed := ch.conn.broker.Publish(ch.conn.publishContext(), pubsubTopic, body, props) != nil
-	if ch.confirmMode {
-		if publishFailed {
-			ch.sendPublisherNack()
-		} else {
-			ch.sendPublisherAck()
-		}
+	ch.confirmPublish(ch.conn.broker.Publish(ch.conn.publishContext(), pubsubTopic, body, props))
+}
+
+// bind adds a binding. Binding the same way again changes nothing.
+func (ch *Channel) bind(b binding) {
+	ch.exchangeMu.Lock()
+	defer ch.exchangeMu.Unlock()
+
+	if !slices.Contains(ch.bindings, b) {
+		ch.bindings = append(ch.bindings, b)
 	}
 }
 
-func (ch *Channel) routingKeyMatches(bindingKey, routingKey, exchangeName string) bool {
-	ch.exchangeMu.RLock()
-	ex := ch.exchanges[exchangeName]
-	ch.exchangeMu.RUnlock()
+func (ch *Channel) unbind(b binding) {
+	ch.exchangeMu.Lock()
+	defer ch.exchangeMu.Unlock()
 
+	ch.bindings = slices.DeleteFunc(ch.bindings, func(existing binding) bool { return existing == b })
+}
+
+// boundQueues returns the queues an exchange routes routingKey to. A queue gets
+// a message once, however many of its bindings match.
+func (ch *Channel) boundQueues(exchangeName, routingKey string) []string {
+	ch.exchangeMu.RLock()
+	defer ch.exchangeMu.RUnlock()
+
+	ex := ch.exchanges[exchangeName]
+	var queues []string
+	for _, b := range ch.bindings {
+		if b.exchange == exchangeName && ex.routes(b.routingKey, routingKey) && !slices.Contains(queues, b.queue) {
+			queues = append(queues, b.queue)
+		}
+	}
+	return queues
+}
+
+// routes reports whether a binding key admits a routing key. The default
+// exchange is nil: there the routing key is the queue name.
+func (ex *exchange) routes(bindingKey, routingKey string) bool {
 	if ex == nil {
-		// Default exchange: routing key = queue name
 		return bindingKey == routingKey
 	}
-
 	switch ex.typ {
 	case "fanout":
 		return true
-	case "direct", "":
-		return bindingKey == routingKey
 	case "topic":
-		return topics.TopicMatch(bindingKey, routingKey)
+		// Bindings in MQTT syntax worked before AMQP ones did.
+		return topics.AMQPTopicMatch(bindingKey, routingKey) || topics.TopicMatch(bindingKey, routingKey)
 	default:
 		return bindingKey == routingKey
 	}
@@ -1108,6 +1111,31 @@ func (ch *Channel) sendBasicReturn(method *codec.BasicPublish, header *codec.Con
 	}
 }
 
+// confirmPublish answers a publish in confirm mode, and does nothing outside
+// it. Confirms are numbered in the order they are sent, so a publish that is
+// not answered makes every later one confirm the wrong message.
+func (ch *Channel) confirmPublish(err error) {
+	switch {
+	case !ch.confirmMode:
+	case err != nil:
+		ch.sendPublisherNack()
+	default:
+		ch.sendPublisherAck()
+	}
+}
+
+// settleQueuePublish reports the outcome of a queue publish. Without confirms a
+// failure closes the channel rather than vanishing; in a transaction that also
+// stops tx.commit from reporting success.
+func (ch *Channel) settleQueuePublish(err error) {
+	if err != nil && !ch.confirmMode {
+		code, text := amqp091QueueError(err)
+		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
+		return
+	}
+	ch.confirmPublish(err)
+}
+
 func (ch *Channel) sendPublisherAck() {
 	seq := ch.publishSeq.Add(1)
 	ack := &codec.BasicAck{
@@ -1235,14 +1263,7 @@ func (ch *Channel) handleExchangeBind(m *codec.ExchangeBind) error {
 		return ch.sendChannelClose(codec.AccessRefused,
 			"bind not authorized", codec.ClassExchange, codec.MethodExchangeBind)
 	}
-	ch.exchangeMu.Lock()
-	ch.bindings = append(ch.bindings, binding{
-		queue:      m.Destination,
-		exchange:   m.Source,
-		routingKey: m.RoutingKey,
-		arguments:  m.Arguments,
-	})
-	ch.exchangeMu.Unlock()
+	ch.bind(binding{queue: m.Destination, exchange: m.Source, routingKey: m.RoutingKey})
 
 	if !m.NoWait {
 		return ch.conn.writeMethod(ch.id, &codec.ExchangeBindOk{})
@@ -1253,15 +1274,7 @@ func (ch *Channel) handleExchangeBind(m *codec.ExchangeBind) error {
 func (ch *Channel) handleExchangeUnbind(m *codec.ExchangeUnbind) error {
 	m.Source = normalizeExchange(m.Source)
 	m.Destination = normalizeExchange(m.Destination)
-	ch.exchangeMu.Lock()
-	filtered := ch.bindings[:0]
-	for _, b := range ch.bindings {
-		if !(b.exchange == m.Source && b.queue == m.Destination && b.routingKey == m.RoutingKey) {
-			filtered = append(filtered, b)
-		}
-	}
-	ch.bindings = filtered
-	ch.exchangeMu.Unlock()
+	ch.unbind(binding{queue: m.Destination, exchange: m.Source, routingKey: m.RoutingKey})
 
 	if !m.NoWait {
 		return ch.conn.writeMethod(ch.id, &codec.ExchangeUnbindOk{})
@@ -1423,13 +1436,7 @@ func (ch *Channel) handleQueueDeclare(m *codec.QueueDeclare) error {
 	}
 
 	// Auto-bind queue to default exchange with routing key = queue name
-	ch.exchangeMu.Lock()
-	ch.bindings = append(ch.bindings, binding{
-		queue:      m.Queue,
-		exchange:   "",
-		routingKey: m.Queue,
-	})
-	ch.exchangeMu.Unlock()
+	ch.bind(binding{queue: m.Queue, routingKey: m.Queue})
 
 	if !m.NoWait {
 		return ch.conn.writeMethod(ch.id, &codec.QueueDeclareOk{
@@ -1447,14 +1454,7 @@ func (ch *Channel) handleQueueBind(m *codec.QueueBind) error {
 		return ch.sendChannelClose(codec.AccessRefused,
 			"bind not authorized", codec.ClassQueue, codec.MethodQueueBind)
 	}
-	ch.exchangeMu.Lock()
-	ch.bindings = append(ch.bindings, binding{
-		queue:      m.Queue,
-		exchange:   m.Exchange,
-		routingKey: m.RoutingKey,
-		arguments:  m.Arguments,
-	})
-	ch.exchangeMu.Unlock()
+	ch.bind(binding{queue: m.Queue, exchange: m.Exchange, routingKey: m.RoutingKey})
 
 	if !m.NoWait {
 		return ch.conn.writeMethod(ch.id, &codec.QueueBindOk{})
@@ -1464,15 +1464,7 @@ func (ch *Channel) handleQueueBind(m *codec.QueueBind) error {
 
 func (ch *Channel) handleQueueUnbind(m *codec.QueueUnbind) error {
 	m.Exchange = normalizeExchange(m.Exchange)
-	ch.exchangeMu.Lock()
-	filtered := ch.bindings[:0]
-	for _, b := range ch.bindings {
-		if !(b.queue == m.Queue && b.exchange == m.Exchange && b.routingKey == m.RoutingKey) {
-			filtered = append(filtered, b)
-		}
-	}
-	ch.bindings = filtered
-	ch.exchangeMu.Unlock()
+	ch.unbind(binding{queue: m.Queue, exchange: m.Exchange, routingKey: m.RoutingKey})
 
 	return ch.conn.writeMethod(ch.id, &codec.QueueUnbindOk{})
 }
@@ -1488,13 +1480,7 @@ func (ch *Channel) handleQueueDelete(m *codec.QueueDelete) error {
 	ch.exchangeMu.Lock()
 	delete(ch.queues, m.Queue)
 	// Remove bindings for this queue
-	filtered := ch.bindings[:0]
-	for _, b := range ch.bindings {
-		if b.queue != m.Queue {
-			filtered = append(filtered, b)
-		}
-	}
-	ch.bindings = filtered
+	ch.bindings = slices.DeleteFunc(ch.bindings, func(b binding) bool { return b.queue == m.Queue })
 	ch.exchangeMu.Unlock()
 
 	qm := ch.conn.broker.queueManager
@@ -2054,6 +2040,7 @@ func (ch *Channel) sendBasicCancel(consumerTag string) error {
 func (ch *Channel) handleQueuePublish(queueTopic string, body []byte, props map[string]string, clientID string) {
 	qm := ch.conn.broker.queueManager
 	if qm == nil {
+		ch.confirmPublish(errNoQueueManager)
 		return
 	}
 	source := message.SourceFromProperties(props)
@@ -2070,16 +2057,7 @@ func (ch *Channel) handleQueuePublish(queueTopic string, body []byte, props map[
 	if err != nil {
 		ch.conn.logger.Error("queue publish failed", "queue", queueTopic, "error", err)
 	}
-	if ch.confirmMode {
-		if err != nil {
-			ch.sendPublisherNack()
-		} else {
-			ch.sendPublisherAck()
-		}
-	} else if err != nil {
-		code, text := amqp091QueueError(err)
-		_ = ch.sendChannelClose(code, text, codec.ClassBasic, codec.MethodBasicPublish)
-	}
+	ch.settleQueuePublish(err)
 }
 
 func (ch *Channel) handleLocalDurableStreamPublish(queueName string, body []byte, props map[string]string, clientID string) {
@@ -2171,36 +2149,24 @@ func (ch *Channel) abandonLocalStreamPublish(err error) {
 }
 
 // handleQueueCommit processes a stream offset commit routed via the resolver.
-func (ch *Channel) handleQueueCommit(route corebroker.RouteResult, header *codec.ContentHeader) {
+func (ch *Channel) handleQueueCommit(route corebroker.RouteResult, header *codec.ContentHeader) error {
 	qm := ch.conn.broker.queueManager
 	if qm == nil {
-		ch.conn.logger.Warn("queue commit ignored: queue manager not configured", "queue", route.QueueName)
-		return
+		return errNoQueueManager
 	}
-	queueName := route.QueueName
-	if queueName == "" {
-		ch.conn.logger.Warn("queue commit missing queue name", "topic", route.PublishTopic)
-		return
+	if route.QueueName == "" {
+		return errors.New("missing queue name")
 	}
 	headers := header.Properties.Headers
 	groupID, ok := parseStringArg(headers[qtypes.PropCommitGroupID])
 	if !ok || groupID == "" {
-		ch.conn.logger.Warn("queue commit missing group id", "queue", queueName)
-		return
+		return errors.New("missing group id")
 	}
-	offsetVal, ok := headers[qtypes.PropCommitOffset]
-	if !ok {
-		ch.conn.logger.Warn("queue commit missing offset", "queue", queueName, "group", groupID)
-		return
+	offset, ok := parseInt64Arg(headers[qtypes.PropCommitOffset])
+	if !ok || offset < 0 {
+		return fmt.Errorf("group %q: missing or invalid offset", groupID)
 	}
-	n, ok := parseInt64Arg(offsetVal)
-	if !ok || n < 0 {
-		ch.conn.logger.Warn("queue commit invalid offset", "queue", queueName, "group", groupID)
-		return
-	}
-	if err := qm.CommitOffset(context.Background(), queueName, groupID, uint64(n)); err != nil {
-		ch.conn.logger.Warn("queue commit failed", "queue", queueName, "group", groupID, "error", err)
-	}
+	return qm.CommitOffset(context.Background(), route.QueueName, groupID, uint64(offset))
 }
 
 func extractConsumerGroup(args map[string]any) string {
