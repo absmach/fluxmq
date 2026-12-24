@@ -60,6 +60,20 @@ Clients must re-declare exchanges and bindings on every new connection. If your 
 
 See [Durable Queues — AMQP 0.9.1](/messaging/durable-queues#amqp-091) for full details.
 
+### Methods Without Effect
+
+The broker accepts these methods, so that client libraries which call them keep working, but they do not do what the AMQP 0.9.1 specification describes:
+
+| Method | What the broker does |
+| --- | --- |
+| `queue.purge` | Answers with `0` messages. The messages stay in the queue. |
+| `queue.delete` | Removes the queue and its bindings from the channel. The queue and its messages stay in the broker. |
+| `basic.get` | Always answers that the queue is empty. Use `basic.consume`. |
+| `basic.recover` | Answers, but redelivers nothing. Use `basic.nack` with `requeue`. |
+| `tx.select`, `tx.commit`, `tx.rollback` | Answer, but there is no transaction. Each publish takes effect at once, and a rollback does not undo it. Use publisher confirms. |
+
+To delete a queue, use `DeleteQueue` of the [queue service](/reference/queue-service).
+
 ## AMQP 1.0
 
 - Queue addressing: link to `$queue/<name>` address, or use `queue` capability in source/target
