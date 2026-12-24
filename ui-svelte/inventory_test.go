@@ -79,7 +79,6 @@ func TestInventorySearchBeyondFirstPageAndRetry(t *testing.T) {
 		t.Fatal("invalid request contacted upstream")
 	}
 }
-
 func TestInventoryRepeatedTokenAndCancellation(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"subscriptions": []subscription{}, "next_page_token": "repeat"})
@@ -104,7 +103,6 @@ func TestInventoryRepeatedTokenAndCancellation(t *testing.T) {
 		t.Fatal("canceled request not reported")
 	}
 }
-
 func TestReportedClusterMembersAreNotProbed(t *testing.T) {
 	var forbidden atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { forbidden.Add(1) }))

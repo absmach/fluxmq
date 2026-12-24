@@ -132,7 +132,6 @@ type collector struct {
 func newCollector(urls []string, demo bool) *collector {
 	return &collector{urls: urls, demo: demo, history: map[string][]point{}, nodeURLs: map[string]string{}, listeners: map[chan []byte]struct{}{}, client: &http.Client{Timeout: 4 * time.Second}}
 }
-
 func (c *collector) publish(s snapshot) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -177,7 +176,6 @@ func (c *collector) full() snapshot {
 func (c *collector) snapshotHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, c.full())
 }
-
 func (c *collector) stream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -564,7 +562,6 @@ func demoSnapshot(at time.Time) snapshot {
 	}
 	return s
 }
-
 func (c *collector) run(ctx context.Context) {
 	for {
 		if c.demo {
@@ -579,7 +576,6 @@ func (c *collector) run(ctx context.Context) {
 		}
 	}
 }
-
 func (c *collector) detail(w http.ResponseWriter, r *http.Request) {
 	id, nodeID := r.URL.Query().Get("id"), r.URL.Query().Get("node")
 	c.mu.RLock()
@@ -609,13 +605,11 @@ func (c *collector) detail(w http.ResponseWriter, r *http.Request) {
 	s.NodeID = nodeID
 	writeJSON(w, s)
 }
-
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(v)
 }
-
 func handler(c *collector) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /console-api/snapshot", c.snapshotHandler)
@@ -654,7 +648,6 @@ func handler(c *collector) http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
-
 func main() {
 	listen := flag.String("listen", "127.0.0.1:3002", "HTTP listen address")
 	allowedHosts := flag.String("allowed-hosts", os.Getenv("FLUXMQ_CONSOLE_ALLOWED_HOSTS"), "comma-separated DNS names the console is served under, in addition to localhost and IP addresses")

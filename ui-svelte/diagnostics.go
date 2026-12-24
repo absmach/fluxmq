@@ -29,7 +29,6 @@ func diagnosticValues(n node) map[string]float64 {
 	}
 	return out
 }
-
 func diagnosticGauge(key string) bool {
 	switch key {
 	case "queue.pending.current", "queue.pending.high_water", "queue.acknowledgments.poison_pending", "queue.acknowledgments.poison_pending_no_destination":
@@ -44,7 +43,6 @@ func diagnosticGauge(key string) bool {
 	}
 	return false
 }
-
 func addDiagnosticPoints(s *snapshot, previous snapshot) {
 	old := map[string]node{}
 	for _, n := range previous.Nodes {
