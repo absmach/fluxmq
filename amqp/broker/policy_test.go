@@ -1140,7 +1140,13 @@ func TestLocalDurableStreamPublishNacksOnConnectionShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	conn.ctx = ctx
 	cancel()
-	qm := &mockChannelQueueManager{queueCfg: &qtypes.QueueConfig{Name: testAuditQueue, Type: qtypes.QueueTypeStream}}
+	// The append must still be running when the shutdown is noticed; one that had
+	// already finished would rightly be acknowledged.
+	qm := &blockingStreamQueueManager{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(qm.release) })
 	conn.broker.queueManager = qm
 
 	ch := newChannel(conn, 1)
