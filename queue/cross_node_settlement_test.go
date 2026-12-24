@@ -244,7 +244,10 @@ func TestSettlementReachesTheNodeThatStoresTheMessage(t *testing.T) {
 			assert.Equal(t, 1, connected.group(t).PendingCount(), "the message of the other node is still held")
 			storing.subscribe(t, testClientTwoID)
 			storing.deliver(1)
-			assert.Equal(t, tt.redelivered, len(storing.take()) == 1)
+			redelivered := slices.ContainsFunc(append(storing.take(), connected.take()...), func(d receivedDelivery) bool {
+				return d.body == "job"
+			})
+			assert.Equal(t, tt.redelivered, redelivered)
 			if !tt.redelivered {
 				assert.Zero(t, storing.group(t).PendingCount())
 			}
