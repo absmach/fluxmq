@@ -391,6 +391,18 @@ exchange: "" (default)
 routing_key: "my-stream"  # queue name without $queue/ prefix
 ```
 
+**Queue by name** (as with other AMQP 0.9.1 brokers):
+```
+queue.declare(queue="jobs")
+exchange: "" (default)
+routing_key: "jobs"
+basic.consume(queue="jobs")
+```
+
+The name of a declared queue stands for `$queue/jobs`, for publishers and consumers on any connection. Consumers of `jobs` that set no `x-consumer-group` share the messages in one group, named after the queue. To consume by name, a client needs permission to subscribe to `$queue/jobs`.
+
+A name without a queue is a topic: `basic.consume("sensors.#")` subscribes to the topic filter `sensors/#`. So is the name of a queue that is configured to capture other topics only.
+
 **Exchange-based routing** (bind queue to exchange):
 ```
 queue.bind(queue="orders", exchange="my-exchange", routing_key="orders.#")
@@ -401,6 +413,7 @@ publish(exchange="my-exchange", routing_key="orders.eu.images")
 ```
 basic.consume(queue="$queue/orders/#")
 basic.consume(queue="$queue/orders/+/images/#")
+basic.consume(queue="jobs")       # declared queue by name
 basic.consume(queue="my-stream")  # stream queue by name
 ```
 

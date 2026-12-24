@@ -790,6 +790,15 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		}
 	}
 
+	// A queue declared elsewhere has no binding on this channel, but its name
+	// still addresses it.
+	if !isQueuePublish && exchangeName == "" {
+		if _, ok := ch.queueNamed(topic); ok {
+			ch.handleQueuePublish(resolver.QueueTopic(topic, topic), body, props, clientID)
+			return
+		}
+	}
+
 	if !isQueuePublish {
 		pubsubTopic := topic
 		if exchangeName == "" {
@@ -1523,6 +1532,21 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 	clientID := PrefixedClientID(ch.conn.connID)
 	externalID := ch.conn.externalID()
 	queueFilter := m.Queue
+	groupID := extractConsumerGroup(m.Arguments)
+	streamCursor, hasStreamOffset := extractStreamOffset(m.Arguments)
+
+	// The name of a queue stands for its address. It is replaced before the
+	// consumer is authorized, so the name opens nothing that the address does
+	// not. As AMQP expects, consumers of a queue share its messages, whichever
+	// connection they are on, unless they name a group.
+	if !hasStreamOffset {
+		if queueType, ok := ch.queueNamed(m.Queue); ok && queueType != qtypes.QueueTypeStream {
+			queueFilter = ch.conn.broker.routeResolver.QueueTopic(m.Queue)
+			if groupID == "" {
+				groupID = m.Queue
+			}
+		}
+	}
 
 	req, ok := ch.conn.applyHook(context.Background(), corebroker.BlockingHookRequest{
 		Hook:       corebroker.HookAuthOnSubscribe,
@@ -1553,7 +1577,6 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 
 	qm := ch.conn.broker.queueManager
 	queueInfo := ch.getQueueInfo(queueFilter)
-	streamCursor, hasStreamOffset := extractStreamOffset(m.Arguments)
 	isStream := (queueInfo != nil && queueInfo.queueType == string(qtypes.QueueTypeStream)) || hasStreamOffset
 	if !isStream && qm != nil && queueName != "" {
 		if cfg, err := qm.GetQueue(context.Background(), queueName); err == nil && cfg != nil && cfg.Type == qtypes.QueueTypeStream {
@@ -1565,7 +1588,6 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 		pattern = ""
 	}
 
-	groupID := extractConsumerGroup(m.Arguments)
 	if isStream && groupID == "" {
 		groupID = tag
 	}
@@ -2264,6 +2286,37 @@ func (ch *Channel) isStreamQueue(name string) bool {
 		return true
 	}
 	return !sameName && ch.isConfiguredStreamQueue(qm, queueName)
+}
+
+// queueNamed looks up a queue by its plain name, without the "$queue/" prefix.
+// Only a queue that takes publishes to its own address counts, as every declared
+// queue does. One that captures ordinary topics does not: its name may be a
+// topic with subscribers of its own.
+func (ch *Channel) queueNamed(name string) (qtypes.QueueType, bool) {
+	qm := ch.conn.broker.queueManager
+	if qm == nil || name == "" || strings.ContainsAny(name, "/*+#") {
+		return "", false
+	}
+	ctx := ch.conn.publishContext()
+	if cfg, err := qm.GetQueue(ctx, name); err == nil && cfg != nil {
+		takesPublishes := slices.ContainsFunc(cfg.Topics, func(filter string) bool {
+			queueName, pattern := corebroker.ParseQueueFilter(filter)
+			return queueName == name && topics.TopicMatch(pattern, name)
+		})
+		return cfg.Type, takesPublishes
+	}
+
+	// A queue is stored on the nodes that use it. One that another node declared
+	// is known here by its consumers.
+	if cl := ch.conn.broker.cluster; cl != nil {
+		if consumers, err := cl.ListQueueConsumers(ctx, name); err == nil && len(consumers) > 0 {
+			if consumers[0].Mode == string(qtypes.GroupModeStream) {
+				return qtypes.QueueTypeStream, true
+			}
+			return qtypes.QueueTypeClassic, true
+		}
+	}
+	return "", false
 }
 
 // isDeclaredStreamQueue checks the queues declared on this channel.
