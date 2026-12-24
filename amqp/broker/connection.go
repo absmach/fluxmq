@@ -22,6 +22,7 @@ import (
 	"github.com/absmach/fluxmq/amqp1/sasl"
 	corebroker "github.com/absmach/fluxmq/broker"
 	"github.com/absmach/fluxmq/internal/bufpool"
+	"github.com/absmach/fluxmq/message"
 )
 
 // AMQP 0.9.1 protocol header: "AMQP" followed by 0, 0, 9, 1.
@@ -745,9 +746,41 @@ func (c *Connection) deliverMessage(topic string, payload []byte, props map[stri
 	}
 	c.channelsMu.RUnlock()
 
+	if queueName, groupID := props[message.PropertyQueueName], props[message.PropertyGroupID]; queueName != "" && groupID != "" {
+		if ch, cons := leastLoadedConsumer(channels, queueName, groupID); cons != nil {
+			ch.deliverTo(cons, topic, payload, props)
+		}
+		return
+	}
+
 	for _, ch := range channels {
 		ch.deliverMessage(topic, payload, props)
 	}
+}
+
+// leastLoadedConsumer picks the consumer that gets a message of a queue. The
+// queue manager knows a connection as one member of the group, so the consumers
+// that the connection has in that group share its messages here. A channel that
+// can take the message at once comes first, then the one with the fewest
+// messages in hand. It returns nil if the group has no consumer left.
+func leastLoadedConsumer(channels []*Channel, queueName, groupID string) (*Channel, *consumer) {
+	var (
+		bestChannel  *Channel
+		bestConsumer *consumer
+		bestFull     bool
+		bestLoad     int
+	)
+	for _, ch := range channels {
+		cons := ch.queueConsumer(queueName, groupID)
+		if cons == nil {
+			continue
+		}
+		full, load := ch.shouldQueueDelivery(cons), ch.deliveryLoad()
+		if bestConsumer == nil || (!full && bestFull) || (full == bestFull && load < bestLoad) {
+			bestChannel, bestConsumer, bestFull, bestLoad = ch, cons, full, load
+		}
+	}
+	return bestChannel, bestConsumer
 }
 
 // cancelConsumerByQueue sends a server-initiated basic.cancel to any channel
