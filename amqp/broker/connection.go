@@ -6,6 +6,7 @@ package broker
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -58,10 +59,15 @@ type Connection struct {
 	connID         string
 	connectionName string // human-readable label from AMQP ClientProperties "connection_name"
 	localIdentity  *LocalSessionIdentity
-	registered     bool
-	frameMax       uint32
-	channelMax     uint16
-	heartbeat      uint16
+	// externalIdentity is the identity the external authenticator returned for
+	// this connection, empty when it returned none. It is set once, during the
+	// handshake, and lives as long as the connection: the auth engine's cache
+	// may drop the entry of a connection that is still open.
+	externalIdentity string
+	registered       bool
+	frameMax         uint32
+	channelMax       uint16
+	heartbeat        uint16
 
 	channels   map[uint16]*Channel
 	channelsMu sync.RWMutex
@@ -165,15 +171,19 @@ func (c *Connection) connectionPolicy() *ConnectionPolicy {
 	}
 }
 
-func (c *Connection) externalID(clientID string) string {
+// externalID returns the identity this connection authenticated as, empty when
+// its authenticator returned none.
+func (c *Connection) externalID() string {
 	if c.localIdentity != nil {
 		return c.localIdentity.PrincipalID
 	}
-	auth := c.connectionPolicy().externalAuth
-	if auth == nil {
-		return ""
-	}
-	return auth.ExternalID(clientID)
+	return c.externalIdentity
+}
+
+// authorizationIdentity returns the identity external authorization is asked
+// about: the authenticated one, or the client ID when there is none.
+func (c *Connection) authorizationIdentity() string {
+	return cmp.Or(c.externalID(), PrefixedClientID(c.connID))
 }
 
 func (c *Connection) applyHook(ctx context.Context, req corebroker.BlockingHookRequest) (corebroker.BlockingHookRequest, bool) {
@@ -525,11 +535,12 @@ func (c *Connection) authenticateCredentials(mechanism, username, password strin
 	if policy.externalAuth == nil {
 		return nil
 	}
-	ok, _, err := policy.externalAuth.Authenticate(c.ctx, clientID, username, password)
+	ok, externalID, err := policy.externalAuth.Authenticate(c.ctx, clientID, username, password)
 	if err != nil || !ok {
 		_ = c.sendConnectionClose(codec.AccessRefused, "authentication failed", codec.ClassConnection, codec.MethodConnectionStartOk)
 		return fmt.Errorf("%s auth rejected for user %q", mechanism, username)
 	}
+	c.externalIdentity = externalID
 	return nil
 }
 
