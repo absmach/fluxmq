@@ -34,6 +34,9 @@ type RemoteBatchRouter interface {
 // DeliveryEngine claims messages from queues and routes them to local or
 // remote consumers. It owns the scheduling loop and delivery state; the
 // Manager delegates all delivery work here.
+//
+// Queues are delivered concurrently and each queue by one goroutine at a time,
+// so a consumer that is slow to take its messages holds up only its own queue.
 type DeliveryEngine struct {
 	queueStore        storage.QueueStore
 	groupStore        storage.ConsumerGroupStore
@@ -157,18 +160,46 @@ func (e *DeliveryEngine) run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
+	// Queues being delivered, and whether each was scheduled again meanwhile.
+	delivering := make(map[string]bool)
+	done := make(chan string)
+
 	for {
 		select {
 		case <-e.stopCh:
 			return
 		case queueName := <-e.schedule.pending():
 			e.markDelivered(queueName)
-			if e.DeliverQueue(ctx, queueName) {
+			if _, busy := delivering[queueName]; busy {
+				delivering[queueName] = true
+				continue
+			}
+			delivering[queueName] = false
+			e.wg.Add(1)
+			go e.deliverScheduled(ctx, queueName, done)
+		case queueName := <-done:
+			again := delivering[queueName]
+			delete(delivering, queueName)
+			if again {
 				e.Schedule(queueName)
 			}
 		case <-ticker.C:
 			e.ScheduleAll(ctx)
 		}
+	}
+}
+
+// deliverScheduled delivers one batch of a queue, schedules the queue again if
+// there may be more, and reports on done.
+func (e *DeliveryEngine) deliverScheduled(ctx context.Context, queueName string, done chan<- string) {
+	defer e.wg.Done()
+
+	if e.DeliverQueue(ctx, queueName) {
+		e.Schedule(queueName)
+	}
+	select {
+	case done <- queueName:
+	case <-e.stopCh:
 	}
 }
 
