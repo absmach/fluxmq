@@ -5,6 +5,7 @@ package logstorage
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -239,4 +240,41 @@ func TestCompactAfterCloseDoesNothing(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(dir, checkpointGroup, consumerCheckpointName))
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+
+// What a crash left of a half-written operation must not hide the operations
+// logged after the restart from the recovery after that.
+func TestTornOpLogTailKeepsLaterOperations(t *testing.T) {
+	for name, torn := range map[string]string{
+		"cut short":  `{"t":1,"o":9,"c":"c`,
+		"zero bytes": string(make([]byte, 32)),
+	} {
+		for _, compacted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/compacted=%t", name, compacted), func(t *testing.T) {
+				dir := t.TempDir()
+				cs := openConsumerState(t, dir)
+				require.NoError(t, cs.Deliver(1, "c"))
+				if compacted {
+					require.NoError(t, cs.Compact())
+				}
+				require.NoError(t, cs.Deliver(2, "c"))
+				crash(t, cs)
+				log, err := os.OpenFile(filepath.Join(dir, checkpointGroup, consumerOpLogName), os.O_APPEND|os.O_WRONLY, 0)
+				require.NoError(t, err)
+				_, err = log.WriteString(torn)
+				require.NoError(t, err)
+				require.NoError(t, log.Close())
+
+				recovered := openConsumerState(t, dir)
+				assert.Equal(t, map[uint64]uint16{1: 1, 2: 1}, pendingOffsets(recovered))
+				require.NoError(t, recovered.Ack(1))
+				require.NoError(t, recovered.Deliver(3, "c"))
+				crash(t, recovered)
+
+				again := openConsumerState(t, dir)
+				defer again.Close()
+				assert.Equal(t, map[uint64]uint16{2: 1, 3: 1}, pendingOffsets(again))
+			})
+		}
+	}
 }

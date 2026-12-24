@@ -4,6 +4,7 @@
 package logstorage
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -347,11 +348,18 @@ func (cs *ConsumerState) replayOpLog() error {
 	}
 
 	// Parse newline-delimited JSON operations
-	decoder := json.NewDecoder(newByteReader(ops))
+	decoder := json.NewDecoder(bytes.NewReader(ops))
 	for decoder.More() {
+		end := decoder.InputOffset()
 		var op Operation
 		if err := decoder.Decode(&op); err != nil {
-			break // Stop at first malformed entry
+			// A crash cut the last write short. Drop what is left of it, or
+			// the next recovery stops here and misses all that follows.
+			intact := info.Size() - int64(len(ops)) + end
+			if err := cs.opLog.Truncate(intact); err != nil {
+				return fmt.Errorf("truncate operation log at %d: %w", intact, err)
+			}
+			break
 		}
 		cs.applyOp(&op)
 		cs.opCount++
@@ -1109,25 +1117,4 @@ type ShardStats struct {
 	ShardID       int
 	PendingCount  int
 	ConsumerCount int
-}
-
-// Helper functions
-
-// byteReader wraps a byte slice for json.Decoder.
-type byteReader struct {
-	data []byte
-	pos  int
-}
-
-func newByteReader(data []byte) *byteReader {
-	return &byteReader{data: data}
-}
-
-func (r *byteReader) Read(p []byte) (n int, err error) {
-	if r.pos >= len(r.data) {
-		return 0, fmt.Errorf("EOF")
-	}
-	n = copy(p, r.data[r.pos:])
-	r.pos += n
-	return n, nil
 }
