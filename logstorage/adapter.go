@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/absmach/fluxmq/internal/keylock"
 	"github.com/absmach/fluxmq/message"
 	"github.com/absmach/fluxmq/queue/storage"
 	"github.com/absmach/fluxmq/queue/types"
@@ -39,6 +40,12 @@ type Adapter struct {
 	groupStore *ConsumerGroupStateStore
 	topicIndex *storage.TopicIndex
 	dedupe     *dedupeIndexes
+
+	// groupLocks keeps the cursor and pending list of a group in step with the
+	// log store, which is the record of both. A change goes to the log store
+	// and then to the group, and a read copies the log store over the group;
+	// a change between the two halves of a read would be undone.
+	groupLocks keylock.Sharded
 }
 
 // AdapterConfig holds adapter configuration.
@@ -618,6 +625,10 @@ func (a *Adapter) saveProgress(group *types.ConsumerGroup) error {
 
 // AddPendingEntry adds an entry to a consumer's PEL.
 func (a *Adapter) AddPendingEntry(ctx context.Context, queueName, groupID string, entry *types.PendingEntry) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	pelEntry := PELEntry{
 		Offset:        entry.Offset,
 		ConsumerID:    entry.ConsumerID,
@@ -643,6 +654,10 @@ func (a *Adapter) AddPendingEntry(ctx context.Context, queueName, groupID string
 
 // RemovePendingEntry removes an entry from a consumer's PEL.
 func (a *Adapter) RemovePendingEntry(ctx context.Context, queueName, groupID, consumerID string, offset uint64) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.AckPending(queueName, groupID, offset); err != nil {
 		if errors.Is(err, ErrPELEntryNotFound) {
 			return storage.ErrPendingEntryNotFound
@@ -697,6 +712,10 @@ func (a *Adapter) GetAllPendingEntries(ctx context.Context, queueName, groupID s
 
 // TransferPendingEntry moves a pending entry from one consumer to another.
 func (a *Adapter) TransferPendingEntry(ctx context.Context, queueName, groupID string, offset uint64, fromConsumer, toConsumer string) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.ClaimPending(queueName, groupID, offset, toConsumer); err != nil {
 		if errors.Is(err, ErrPELEntryNotFound) {
 			return storage.ErrPendingEntryNotFound
@@ -718,6 +737,10 @@ func (a *Adapter) TransferPendingEntry(ctx context.Context, queueName, groupID s
 
 // RequeuePendingEntry updates redelivery timing without changing ownership.
 func (a *Adapter) RequeuePendingEntry(ctx context.Context, queueName, groupID, consumerID string, offset uint64, attemptedAt time.Time) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	group, err := a.groupStore.Get(queueName, groupID)
 	if err != nil {
 		return err
@@ -745,6 +768,10 @@ func (a *Adapter) RequeuePendingEntry(ctx context.Context, queueName, groupID, c
 
 // UpdateCursor updates the cursor position for a queue.
 func (a *Adapter) UpdateCursor(ctx context.Context, queueName, groupID string, cursor uint64) error {
+	groupLock := a.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	if err := a.store.SetCursor(queueName, groupID, cursor); err != nil {
 		return err
 	}
@@ -842,6 +869,10 @@ func (a *Adapter) syncFromStore(group *types.ConsumerGroup) {
 	if group.Mode == types.GroupModeStream {
 		return
 	}
+	groupLock := a.groupLocks.KeyPair(group.QueueName, group.ID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
 	a.syncCursorsFromStore(group.QueueName, group.ID, group)
 	a.syncPELFromStore(group.QueueName, group.ID, group)
 }
