@@ -32,7 +32,7 @@ func (c *recordCore) appendResolved(ctx context.Context, queueName string, msg *
 	createdAt := queued.BrokerMeta.Queue.CreatedAt
 
 	offset, err := c.appendConfiguredMessage(ctx, queueName, &config, queued)
-	if err := c.completeAppend(queueName, queued.Topic, offset, err); err != nil {
+	if err := c.completeAppend(queueName, msg.Topic, offset, err); err != nil {
 		return AppendOutcome{}, err
 	}
 
