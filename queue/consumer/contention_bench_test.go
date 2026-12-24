@@ -33,16 +33,8 @@ func (s *benchGroupStore) UnregisterConsumer(context.Context, string, string, st
 	return nil
 }
 
-func (s *benchGroupStore) ListConsumers(ctx context.Context, queueName, groupID string) ([]*types.ConsumerInfo, error) {
-	consumers, err := s.Store.ListConsumers(ctx, queueName, groupID)
-	if err != nil {
-		return nil, err
-	}
-	infos := make([]*types.ConsumerInfo, 0, len(consumers))
-	for _, c := range consumers {
-		infos = append(infos, &types.ConsumerInfo{ID: c.ID, ClientID: c.ClientID})
-	}
-	return infos, nil
+func (s *benchGroupStore) ListConsumers(context.Context, string, string) ([]*types.ConsumerInfo, error) {
+	return nil, nil
 }
 
 const benchGroups = 64
