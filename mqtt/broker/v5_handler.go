@@ -217,7 +217,7 @@ func (h *v5Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 	// expiry, including the server default policy, was already set in
 	// CreateSession.
 
-	sessionPresent := !isNew && !cleanStart
+	sessionPresent := claim.continuesSession && !cleanStart
 	if err := sendV5ConnAckWithProperties(conn, s, sessionPresent, v5.ConnAckSuccess, sessionMaxQoS); err != nil {
 		s.DisconnectIf(false, epoch, v5.DisconnectUnspecifiedError) //nolint:errcheck // disconnect on failed CONNACK; connection is already broken
 		return err
