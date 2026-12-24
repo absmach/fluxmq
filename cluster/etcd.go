@@ -200,7 +200,7 @@ func NewEtcdCluster(cfg *EtcdConfig, localStore storage.Store, logger *slog.Logg
 		return nil, fmt.Errorf("etcd cluster configuration is required")
 	}
 	if localStore == nil {
-		return nil, fmt.Errorf("local store is required")
+		return nil, ErrNoLocalStoreConfigured
 	}
 	if !isLoopbackAddress(cfg.ClientAddr) {
 		return nil, fmt.Errorf("embedded etcd client address must be loopback-only")
