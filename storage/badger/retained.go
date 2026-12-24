@@ -7,13 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/absmach/fluxmq/message"
 	"github.com/absmach/fluxmq/storage"
+	"github.com/absmach/fluxmq/topics"
 	"github.com/dgraph-io/badger/v4"
 )
 
 var _ storage.RetainedStore = (*RetainedStore)(nil)
+
+const retainedPrefix = "retained:"
 
 // RetainedStore implements storage.RetainedStore using BadgerDB.
 //
@@ -41,7 +45,7 @@ func (r *RetainedStore) Set(ctx context.Context, topic string, msg *message.Enve
 		return r.Delete(ctx, topic)
 	}
 
-	key := []byte("retained:" + topic)
+	key := []byte(retainedPrefix + topic)
 	data, err := message.MarshalBinary(msg)
 	if err != nil {
 		return fmt.Errorf("failed to marshal retained message: %w", err)
@@ -54,7 +58,7 @@ func (r *RetainedStore) Set(ctx context.Context, topic string, msg *message.Enve
 
 // Get retrieves a retained message by exact topic.
 func (r *RetainedStore) Get(ctx context.Context, topic string) (*message.Envelope, error) {
-	key := []byte("retained:" + topic)
+	key := []byte(retainedPrefix + topic)
 	var msg *message.Envelope
 
 	err := r.db.View(func(txn *badger.Txn) error {
@@ -80,7 +84,7 @@ func (r *RetainedStore) Get(ctx context.Context, topic string) (*message.Envelop
 
 // Delete removes a retained message.
 func (r *RetainedStore) Delete(ctx context.Context, topic string) error {
-	key := []byte("retained:" + topic)
+	key := []byte(retainedPrefix + topic)
 
 	return r.db.Update(func(txn *badger.Txn) error {
 		return txn.Delete(key)
@@ -89,37 +93,46 @@ func (r *RetainedStore) Delete(ctx context.Context, topic string) error {
 
 // Match returns all retained messages matching a filter (supports wildcards).
 func (r *RetainedStore) Match(ctx context.Context, filter string) ([]*message.Envelope, error) {
-	var matched []*message.Envelope
+	wildcard := strings.IndexAny(filter, "+#")
+	if wildcard < 0 {
+		msg, err := r.Get(ctx, filter)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []*message.Envelope{msg}, nil
+	}
 
+	var matched []*message.Envelope
 	err := r.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
-		opts.Prefix = []byte("retained:")
+		// Only topics that share the filter's literal start can match. The
+		// separator is left out because "a/#" matches "a" as well.
+		opts.Prefix = []byte(retainedPrefix + strings.TrimSuffix(filter[:wildcard], "/"))
+		opts.PrefetchValues = false
 		it := txn.NewIterator(opts)
 		defer it.Close()
 
 		for it.Rewind(); it.Valid(); it.Next() {
 			item := it.Item()
-			key := string(item.Key())
-
-			// Extract topic from key (remove "retained:" prefix)
-			topic := key[len("retained:"):]
-
-			// Check if topic matches the filter
-			if topicMatchesFilter(topic, filter) {
-				err := item.Value(func(val []byte) error {
-					msg, err := message.UnmarshalBinary(val)
-					if err != nil {
-						return err
-					}
-					matched = append(matched, msg)
-					return nil
-				})
+			topic := string(item.Key()[len(retainedPrefix):])
+			if !topics.TopicMatch(filter, topic) {
+				continue
+			}
+			err := item.Value(func(val []byte) error {
+				msg, err := message.UnmarshalBinary(val)
 				if err != nil {
-					return fmt.Errorf("failed to unmarshal retained message: %w", err)
+					return err
 				}
+				matched = append(matched, msg)
+				return nil
+			})
+			if err != nil {
+				return fmt.Errorf("failed to unmarshal retained message: %w", err)
 			}
 		}
-
 		return nil
 	})
 	if err != nil {

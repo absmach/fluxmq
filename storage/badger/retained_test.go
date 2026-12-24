@@ -5,6 +5,7 @@ package badger
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/absmach/fluxmq/message"
@@ -233,5 +234,41 @@ func setupRetainedStore(t *testing.T) *RetainedStore {
 func cleanupRetainedStore(t *testing.T, store *RetainedStore) {
 	if store != nil && store.db != nil {
 		store.db.Close() //nolint:errcheck // test teardown
+	}
+}
+
+func TestRetainedStore_MatchSelectsTopics(t *testing.T) {
+	store := setupRetainedStore(t)
+	defer cleanupRetainedStore(t, store)
+
+	for topic := range strings.FieldsSeq("p p/q p/s p/q/r p/x/r pq pq/r /p $SYS/p") {
+		require.NoError(t, store.Set(ctx, topic, message.NewDelivery(topic, []byte("x"), 1, true)))
+	}
+
+	cases := map[string]string{
+		"p":       "p",
+		"p/q":     "p/q",
+		"missing": "",
+		"p/#":     "p p/q p/s p/q/r p/x/r",
+		"p/q/#":   "p/q p/q/r",
+		"p/+":     "p/q p/s",
+		"p/+/r":   "p/q/r p/x/r",
+		"+/r":     "pq/r",
+		"+":       "p pq",
+		"/+":      "/p",
+		"#":       "p p/q p/s p/q/r p/x/r pq pq/r /p",
+		"$SYS/#":  "$SYS/p",
+	}
+	for filter, want := range cases {
+		t.Run(filter, func(t *testing.T) {
+			matched, err := store.Match(ctx, filter)
+			require.NoError(t, err)
+			var got []string
+			for _, msg := range matched {
+				got = append(got, msg.Topic)
+				message.Release(msg)
+			}
+			assert.ElementsMatch(t, strings.Fields(want), got)
+		})
 	}
 }
