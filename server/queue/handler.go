@@ -193,31 +193,20 @@ func (h *Handler) UpdateQueue(ctx context.Context, req *connect.Request[queuev1.
 		return nil, newConnectError(queue.ErrorCodeInvalidArgument, err)
 	}
 
-	if h.manager != nil {
-		if err := h.manager.UpdateQueue(ctx, updated); err != nil {
-			if errors.Is(err, queue.ErrReplicationPlacementImmutable) {
-				return nil, newConnectError(queue.ErrorCodeFailedPrecondition, err)
-			}
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
+	if err := h.manager.UpdateQueue(ctx, updated); err != nil {
+		if errors.Is(err, queue.ErrReplicationPlacementImmutable) {
+			return nil, newConnectError(queue.ErrorCodeFailedPrecondition, err)
 		}
-		current, err := h.queueStore.GetQueue(ctx, updated.Name)
-		if err != nil {
-			if errors.Is(err, storage.ErrQueueNotFound) {
-				return nil, newConnectError(queue.ErrorCodeNotFound, err)
-			}
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
-		}
-		return connect.NewResponse(h.queueToProto(current)), nil
+		return nil, newConnectError(queue.ErrorCodeInternal, err)
 	}
-
-	if err := h.queueStore.UpdateQueue(ctx, updated); err != nil {
+	current, err := h.queueStore.GetQueue(ctx, updated.Name)
+	if err != nil {
 		if errors.Is(err, storage.ErrQueueNotFound) {
 			return nil, newConnectError(queue.ErrorCodeNotFound, err)
 		}
 		return nil, newConnectError(queue.ErrorCodeInternal, err)
 	}
-
-	return connect.NewResponse(h.queueToProto(&updated)), nil
+	return connect.NewResponse(h.queueToProto(current)), nil
 }
 
 // --- Append Operations ---
@@ -423,39 +412,15 @@ func (h *Handler) Tail(ctx context.Context, req *connect.Request[queuev1.TailReq
 
 func (h *Handler) SeekToOffset(ctx context.Context, req *connect.Request[queuev1.SeekToOffsetRequest]) (*connect.Response[queuev1.SeekResponse], error) {
 	msg := req.Msg
-	if h.manager != nil {
-		outcome, err := h.manager.StateMachine().Seek(ctx, queue.SeekCommand{
-			QueueName: msg.QueueName,
-			Kind:      queue.SeekOffset,
-			Offset:    msg.Offset,
-		})
-		if err != nil {
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
-		}
-		return connect.NewResponse(&queuev1.SeekResponse{Offset: outcome.Offset}), nil
-	}
-
-	head, err := h.queueStore.Head(ctx, msg.QueueName)
+	outcome, err := h.manager.StateMachine().Seek(ctx, queue.SeekCommand{
+		QueueName: msg.QueueName,
+		Kind:      queue.SeekOffset,
+		Offset:    msg.Offset,
+	})
 	if err != nil {
 		return nil, newConnectError(queue.ErrorCodeInternal, err)
 	}
-
-	tail, err := h.queueStore.Tail(ctx, msg.QueueName)
-	if err != nil {
-		return nil, newConnectError(queue.ErrorCodeInternal, err)
-	}
-
-	offset := msg.Offset
-	if offset < head {
-		offset = head
-	}
-	if offset > tail {
-		offset = tail
-	}
-
-	return connect.NewResponse(&queuev1.SeekResponse{
-		Offset: offset,
-	}), nil
+	return connect.NewResponse(&queuev1.SeekResponse{Offset: outcome.Offset}), nil
 }
 
 func (h *Handler) SeekToTimestamp(ctx context.Context, req *connect.Request[queuev1.SeekToTimestampRequest]) (*connect.Response[queuev1.SeekResponse], error) {
@@ -463,65 +428,18 @@ func (h *Handler) SeekToTimestamp(ctx context.Context, req *connect.Request[queu
 	if msg.Timestamp == nil {
 		return nil, newConnectError(queue.ErrorCodeInvalidArgument, fmt.Errorf("timestamp is required"))
 	}
-	if h.manager != nil {
-		outcome, err := h.manager.StateMachine().Seek(ctx, queue.SeekCommand{
-			QueueName: msg.QueueName,
-			Kind:      queue.SeekTimestamp,
-			Timestamp: msg.Timestamp.AsTime(),
-		})
-		if err != nil {
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
-		}
-		return connect.NewResponse(&queuev1.SeekResponse{
-			Offset:     outcome.Offset,
-			Timestamp:  timestamppb.New(outcome.Timestamp),
-			ExactMatch: outcome.ExactMatch,
-		}), nil
-	}
-
-	head, err := h.queueStore.Head(ctx, msg.QueueName)
+	outcome, err := h.manager.StateMachine().Seek(ctx, queue.SeekCommand{
+		QueueName: msg.QueueName,
+		Kind:      queue.SeekTimestamp,
+		Timestamp: msg.Timestamp.AsTime(),
+	})
 	if err != nil {
 		return nil, newConnectError(queue.ErrorCodeInternal, err)
 	}
-
-	tail, err := h.queueStore.Tail(ctx, msg.QueueName)
-	if err != nil {
-		return nil, newConnectError(queue.ErrorCodeInternal, err)
-	}
-
-	target := msg.Timestamp.AsTime()
-	offset := head
-	for offset < tail {
-		batch, err := h.queueStore.ReadBatch(ctx, msg.QueueName, offset, 128)
-		if err != nil {
-			if errors.Is(err, storage.ErrOffsetOutOfRange) {
-				break
-			}
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
-		}
-		if len(batch) == 0 {
-			break
-		}
-
-		for _, m := range batch {
-			if !m.BrokerMeta.Queue.CreatedAt.Before(target) {
-				response := &queuev1.SeekResponse{
-					Offset:     m.BrokerMeta.Queue.Offset,
-					Timestamp:  timestamppb.New(m.BrokerMeta.Queue.CreatedAt),
-					ExactMatch: m.BrokerMeta.Queue.CreatedAt.Equal(target),
-				}
-				releaseMessages(batch)
-				return connect.NewResponse(response), nil
-			}
-		}
-
-		offset = batch[len(batch)-1].BrokerMeta.Queue.Offset + 1
-		releaseMessages(batch)
-	}
-
 	return connect.NewResponse(&queuev1.SeekResponse{
-		Offset:    tail,
-		Timestamp: timestamppb.New(target),
+		Offset:     outcome.Offset,
+		Timestamp:  timestamppb.New(outcome.Timestamp),
+		ExactMatch: outcome.ExactMatch,
 	}), nil
 }
 
@@ -627,34 +545,12 @@ func (h *Handler) LeaveGroup(ctx context.Context, req *connect.Request[queuev1.L
 
 func (h *Handler) Heartbeat(ctx context.Context, req *connect.Request[queuev1.HeartbeatRequest]) (*connect.Response[queuev1.HeartbeatResponse], error) {
 	msg := req.Msg
-	if h.manager != nil {
-		if err := h.manager.UpdateConsumerHeartbeat(ctx, msg.QueueName, msg.GroupId, msg.ConsumerId); err != nil {
-			if errors.Is(err, storage.ErrConsumerNotFound) || errors.Is(err, consumer.ErrConsumerNotFound) {
-				return nil, newConnectError(queue.ErrorCodeNotFound, err)
-			}
-			return nil, newConnectError(queue.ErrorCodeInternal, err)
+	if err := h.manager.UpdateConsumerHeartbeat(ctx, msg.QueueName, msg.GroupId, msg.ConsumerId); err != nil {
+		if errors.Is(err, storage.ErrConsumerNotFound) || errors.Is(err, consumer.ErrConsumerNotFound) {
+			return nil, newConnectError(queue.ErrorCodeNotFound, err)
 		}
-		return connect.NewResponse(&queuev1.HeartbeatResponse{
-			ShouldRejoin: false,
-		}), nil
-	}
-
-	group, err := h.groupStore.GetConsumerGroup(ctx, msg.QueueName, msg.GroupId)
-	if err != nil {
 		return nil, newConnectError(queue.ErrorCodeInternal, err)
 	}
-
-	// Through the group's lock rather than a pointer it handed out, which is
-	// what let this write race the encoder that persists the group.
-	c, registered := group.TouchConsumer(msg.ConsumerId, time.Now())
-	if !registered {
-		return nil, newConnectError(queue.ErrorCodeNotFound, fmt.Errorf("consumer not found"))
-	}
-
-	if err := h.groupStore.RegisterConsumer(ctx, msg.QueueName, msg.GroupId, &c); err != nil {
-		return nil, newConnectError(queue.ErrorCodeInternal, err)
-	}
-
 	return connect.NewResponse(&queuev1.HeartbeatResponse{
 		ShouldRejoin: false,
 	}), nil
@@ -715,9 +611,6 @@ func (h *Handler) consumeWaiting(ctx context.Context, command queue.ConsumeComma
 
 func (h *Handler) Consume(ctx context.Context, req *connect.Request[queuev1.ConsumeRequest]) (*connect.Response[queuev1.ConsumeResponse], error) {
 	msg := req.Msg
-	if h.manager == nil {
-		return nil, newConnectError(queue.ErrorCodeFailedPrecondition, fmt.Errorf("queue state machine is unavailable"))
-	}
 	limit := int(msg.MaxMessages)
 	if limit == 0 {
 		limit = 10
@@ -754,9 +647,6 @@ func (h *Handler) Consume(ctx context.Context, req *connect.Request[queuev1.Cons
 
 func (h *Handler) ConsumeQueue(ctx context.Context, req *connect.Request[queuev1.ConsumeQueueRequest], stream *connect.ServerStream[queuev1.Message]) error {
 	msg := req.Msg
-	if h.manager == nil {
-		return newConnectError(queue.ErrorCodeFailedPrecondition, fmt.Errorf("queue state machine is unavailable"))
-	}
 	limit := int(msg.MaxInFlight)
 	if limit == 0 {
 		limit = 10
@@ -806,9 +696,6 @@ func (h *Handler) ConsumeQueue(ctx context.Context, req *connect.Request[queuev1
 
 func (h *Handler) Ack(ctx context.Context, req *connect.Request[queuev1.AckRequest]) (*connect.Response[queuev1.AckResponse], error) {
 	msg := req.Msg
-	if h.manager == nil {
-		return nil, newConnectError(queue.ErrorCodeFailedPrecondition, fmt.Errorf("queue state machine is unavailable"))
-	}
 	if msg.GroupId == "" {
 		return nil, newConnectError(queue.ErrorCodeInvalidArgument, errSettlementGroupRequired)
 	}
@@ -835,9 +722,6 @@ func (h *Handler) Ack(ctx context.Context, req *connect.Request[queuev1.AckReque
 
 func (h *Handler) Nack(ctx context.Context, req *connect.Request[queuev1.NackRequest]) (*connect.Response[emptypb.Empty], error) {
 	msg := req.Msg
-	if h.manager == nil {
-		return nil, newConnectError(queue.ErrorCodeFailedPrecondition, fmt.Errorf("queue state machine is unavailable"))
-	}
 	if msg.GroupId == "" {
 		return nil, newConnectError(queue.ErrorCodeInvalidArgument, errSettlementGroupRequired)
 	}
@@ -861,9 +745,6 @@ func (h *Handler) Nack(ctx context.Context, req *connect.Request[queuev1.NackReq
 
 func (h *Handler) Claim(ctx context.Context, req *connect.Request[queuev1.ClaimRequest]) (*connect.Response[queuev1.ClaimResponse], error) {
 	msg := req.Msg
-	if h.manager == nil {
-		return nil, newConnectError(queue.ErrorCodeFailedPrecondition, fmt.Errorf("queue state machine is unavailable"))
-	}
 	limit := int(msg.Limit)
 	if limit == 0 {
 		limit = 10
