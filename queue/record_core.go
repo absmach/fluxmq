@@ -28,6 +28,9 @@ import (
 // configuration the core never validated, and freeze QueueConfig's shape into
 // that command.
 func (c *recordCore) appendResolved(ctx context.Context, queueName string, msg *message.Envelope, config types.QueueConfig) (AppendOutcome, error) {
+	if err := checkMessageSize(msg, queueName, &config); err != nil {
+		return AppendOutcome{}, err
+	}
 	queued := newQueuedRecord(msg, queueName, &config)
 	createdAt := queued.BrokerMeta.Queue.CreatedAt
 
@@ -166,6 +169,9 @@ func (c *recordCore) appendToQueue(ctx context.Context, queueName string, msg *m
 		}
 	}
 
+	if err := checkMessageSize(msg, queueName, queueConfig); err != nil {
+		return 0, time.Time{}, err
+	}
 	record := newQueuedRecord(msg, queueName, queueConfig)
 	// Read the assigned timestamp before the append: a successful append
 	// transfers ownership of the record to the store, which may release it.
@@ -198,6 +204,11 @@ func (c *recordCore) appendBatchToQueue(ctx context.Context, queueName string, e
 		return 0, 0, time.Time{}, ErrAtomicBatchDurabilityUnsupported
 	}
 
+	for _, envelope := range envelopes {
+		if err := checkMessageSize(envelope, queueName, queueConfig); err != nil {
+			return 0, 0, time.Time{}, err
+		}
+	}
 	messages := make([]*message.Envelope, len(envelopes))
 	for i, envelope := range envelopes {
 		messages[i] = newQueuedRecord(envelope, queueName, queueConfig)
@@ -252,14 +263,11 @@ func (c *recordCore) publishToDurableStream(ctx context.Context, queueName strin
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("%w: %s", err, queueName)
 	}
-	if payloadSize := len(msg.PayloadBytes()); queueConfig.MaxMessageSize <= 0 || int64(payloadSize) > queueConfig.MaxMessageSize {
-		return 0, time.Time{}, fmt.Errorf(
-			"%w: queue %s accepts at most %d bytes, got %d",
-			ErrQueueMessageTooLarge,
-			queueName,
-			queueConfig.MaxMessageSize,
-			payloadSize,
-		)
+	if queueConfig.MaxMessageSize <= 0 {
+		return 0, time.Time{}, fmt.Errorf("%w: queue %s has no maximum size", ErrQueueMessageTooLarge, queueName)
+	}
+	if err := checkMessageSize(msg, queueName, queueConfig); err != nil {
+		return 0, time.Time{}, err
 	}
 
 	record := newQueuedRecord(msg, queueName, queueConfig)
@@ -334,6 +342,16 @@ func (c *recordCore) completeAppend(queueName, topic string, offset uint64, err 
 		slog.String("topic", topic),
 		slog.Uint64("offset", offset))
 	return nil
+}
+
+// checkMessageSize enforces the queue's max_message_size. Zero means no limit.
+func checkMessageSize(msg *message.Envelope, queueName string, queueConfig *types.QueueConfig) error {
+	size := int64(len(msg.PayloadBytes()))
+	if queueConfig.MaxMessageSize <= 0 || size <= queueConfig.MaxMessageSize {
+		return nil
+	}
+	return fmt.Errorf("%w: queue %s accepts at most %d bytes, got %d",
+		ErrQueueMessageTooLarge, queueName, queueConfig.MaxMessageSize, size)
 }
 
 // newQueuedRecord derives the record a queue stores from a borrowed envelope.

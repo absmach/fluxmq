@@ -350,15 +350,21 @@ rather than the events it named. Fix the filter rather than work around the erro
 | `max_length_bytes`    | Byte-size retention cap. `0` means unlimited.            |
 | `max_length_messages` | Message-count retention cap. `0` means unlimited.        |
 
+The reserved `mqtt` catch-all queue receives a copy of every `$queue/` message.
+Unless one of its own consumer groups or a `retention` policy says otherwise,
+those copies are discarded periodically.
+
 ### `queues[].limits`
 
 | Field              | Description                                                                                                                |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `max_message_size` | Queue-level max payload size in bytes. A replicated queue accepts at most `67108864` (64 MiB).                             |
-| `max_depth`        | Max queued message count.                                                                                                  |
-| `message_ttl`      | Per-message TTL. Messages older than this are skipped at delivery time. `0` disables per-message expiry (default: `168h`). |
+| `max_message_size` | Queue-level max payload size in bytes; larger messages are rejected. A replicated queue accepts at most `67108864` (64 MiB). |
+| `max_depth`        | Max queued message count. Not enforced yet; use `retention.max_length_messages` to bound a queue.                          |
+| `message_ttl`      | Per-message TTL. Messages older than this are skipped at delivery time, and removed when neither `retention` nor consumer progress decides what to keep. `0` disables per-message expiry (default: `168h`). |
 
 ### `queues[].retry`
+
+These settings are stored but not applied yet. On every queue with a dead-letter queue, a message moves there after 5 deliveries.
 
 | Field             | Description                                |
 | ----------------- | ------------------------------------------ |

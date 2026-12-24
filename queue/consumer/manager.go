@@ -1625,33 +1625,29 @@ func (m *Manager) GetMinCommittedOffset(ctx context.Context, queueName string) (
 	return minCommitted, nil
 }
 
-// GetMinCommittedOffsetByMode returns the minimum committed offset for groups matching mode.
-// If no groups of that mode exist, returns the queue tail.
-func (m *Manager) GetMinCommittedOffsetByMode(ctx context.Context, queueName string, mode types.ConsumerGroupMode) (uint64, error) {
+// GetMinCommittedOffsetByMode returns the lowest committed offset among the
+// queue's groups of the given mode, or of any mode when it is empty. It reports
+// false when the queue has no such group, so that a queue nobody consumes is not
+// mistaken for one whose consumers are done with everything.
+func (m *Manager) GetMinCommittedOffsetByMode(ctx context.Context, queueName string, mode types.ConsumerGroupMode) (uint64, bool, error) {
 	groups, err := m.groupStore.ListConsumerGroups(ctx, queueName)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	var minCommitted uint64
-	first := true
-
+	found := false
 	for _, group := range groups {
 		if mode != "" && group.Mode != mode {
 			continue
 		}
-		cursor := group.CursorView()
-		if first || cursor.Committed < minCommitted {
-			minCommitted = cursor.Committed
-			first = false
+		committed := group.CursorView().Committed
+		if !found || committed < minCommitted {
+			minCommitted = committed
+			found = true
 		}
 	}
-
-	if first {
-		return m.queueStore.Tail(ctx, queueName)
-	}
-
-	return minCommitted, nil
+	return minCommitted, found, nil
 }
 
 // UpdateHeartbeat updates the heartbeat timestamp for a consumer.
