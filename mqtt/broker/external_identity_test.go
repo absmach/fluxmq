@@ -86,6 +86,8 @@ func TestV5ConnectStoresExternalIDOnSession(t *testing.T) {
 	}, nil))
 
 	conn := &mockConnection{}
+	// The connection closes at once, and without an expiry so does the session.
+	expiry := uint32(60)
 	handler := newV5Handler(b)
 	connect := &v5.Connect{
 		FixedHeader:     packets.FixedHeader{PacketType: packets.ConnectType},
@@ -98,6 +100,7 @@ func TestV5ConnectStoresExternalIDOnSession(t *testing.T) {
 		PasswordFlag:    true,
 		Username:        "user",
 		Password:        []byte("pass"),
+		Properties:      &v5.ConnectProperties{SessionExpiryInterval: &expiry},
 	}
 
 	err := handler.HandleConnect(context.Background(), conn, connect)

@@ -288,32 +288,34 @@ func cleanupSessionStore(t *testing.T, store *SessionStore) {
 }
 
 func TestSessionStore_RecordLifetime(t *testing.T) {
-	now := time.Now()
 	cases := []struct {
-		name    string
-		session storage.Session
+		name            string
+		session         storage.Session
+		disconnectedFor time.Duration
 		// expiresWithin is zero when the record must not expire at all.
 		expiresWithin time.Duration
 		notBefore     time.Duration
 	}{
 		{
 			name:    "connected/longer than interval keeps record",
-			session: storage.Session{ExpiryInterval: 60, Connected: true, ConnectedAt: now.Add(-time.Hour)},
+			session: storage.Session{ExpiryInterval: 60, Connected: true, ConnectedAt: time.Now().Add(-time.Hour)},
 		},
 		{
 			name:    "disconnected/no interval keeps record",
-			session: storage.Session{DisconnectedAt: now},
+			session: storage.Session{},
 		},
 		{
-			name:          "disconnected/interval runs from disconnect",
-			session:       storage.Session{ExpiryInterval: 300, DisconnectedAt: now.Add(-200 * time.Second)},
-			expiresWithin: 101 * time.Second,
-			notBefore:     98 * time.Second,
+			name:            "disconnected/interval runs from disconnect",
+			session:         storage.Session{ExpiryInterval: 300},
+			disconnectedFor: 200 * time.Second,
+			expiresWithin:   101 * time.Second,
+			notBefore:       98 * time.Second,
 		},
 		{
-			name:          "disconnected/already expired keeps a second for cleanup",
-			session:       storage.Session{ExpiryInterval: 60, DisconnectedAt: now.Add(-time.Hour)},
-			expiresWithin: 2 * time.Second,
+			name:            "disconnected/already expired keeps a second for cleanup",
+			session:         storage.Session{ExpiryInterval: 60},
+			disconnectedFor: time.Hour,
+			expiresWithin:   2 * time.Second,
 		},
 	}
 
@@ -323,6 +325,10 @@ func TestSessionStore_RecordLifetime(t *testing.T) {
 			t.Cleanup(func() { cleanupSessionStore(t, store) })
 
 			tc.session.ClientID = "client"
+			if !tc.session.Connected {
+				// Measured from here, since opening the store can take seconds.
+				tc.session.DisconnectedAt = time.Now().Add(-tc.disconnectedFor)
+			}
 			require.NoError(t, store.Save(&tc.session))
 
 			var expiresAt uint64

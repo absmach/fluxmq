@@ -28,6 +28,7 @@ import (
 	"github.com/absmach/fluxmq/storage/memory"
 	"github.com/absmach/fluxmq/storage/messages"
 	amqp091 "github.com/rabbitmq/amqp091-go"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -606,10 +607,12 @@ func connectAMQP(t *testing.T, b *amqpbroker.Broker, count int) []string {
 		}
 		t.Cleanup(func() { client.Close() })
 	}
-	ids := b.ConnectionIDs()
-	if len(ids) != count {
-		t.Fatalf("expected %d AMQP connections, got %v", count, ids)
-	}
+	// The client's Dial can return before the broker has registered the connection.
+	var ids []string
+	require.Eventually(t, func() bool {
+		ids = b.ConnectionIDs()
+		return len(ids) == count
+	}, 5*time.Second, time.Millisecond, "expected %d AMQP connections", count)
 	for i, id := range ids {
 		ids[i] = corebroker.PrefixedAMQP091ClientID(id)
 	}
