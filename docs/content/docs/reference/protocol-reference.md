@@ -70,7 +70,6 @@ The broker accepts these methods, so that client libraries which call them keep 
 | `queue.delete` | Removes the queue and its bindings from the channel. The queue and its messages stay in the broker. |
 | `basic.get` | Always answers that the queue is empty. Use `basic.consume`. |
 | `basic.recover` | Answers, but redelivers nothing. Use `basic.nack` with `requeue`. |
-| `tx.select`, `tx.commit`, `tx.rollback` | Answer, but there is no transaction. Each publish takes effect at once, and a rollback does not undo it. Use publisher confirms. |
 
 To delete a queue, use `DeleteQueue` of the [queue service](/reference/queue-service).
 
