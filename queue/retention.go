@@ -25,6 +25,40 @@ func (m *Manager) offsetBySize(ctx context.Context, queueName string, retentionB
 	return m.queueStore.Head(ctx, queueName)
 }
 
+// truncationOffset returns the offset below which a queue's records are no
+// longer needed, and false when none may be dropped.
+//
+// Records of a classic queue are done with once every group has settled them.
+// A configured retention holds them for longer, and is the only limit on a
+// queue without such groups. With neither, only expired records go: they would
+// not be delivered anymore, and nothing else would ever remove them.
+func (m *Manager) truncationOffset(ctx context.Context, config *types.QueueConfig) (uint64, bool, error) {
+	settled, hasGroups, err := m.consumerManager.GetMinCommittedOffsetByMode(ctx, config.Name, types.GroupModeQueue)
+	if err != nil {
+		return 0, false, err
+	}
+	retained, hasRetention := m.computeRetentionOffset(ctx, config)
+
+	switch {
+	case hasGroups && hasRetention:
+		return min(settled, retained), true, nil
+	case hasRetention:
+		return retained, true, nil
+	case hasGroups && config.Type != types.QueueTypeStream:
+		return settled, true, nil
+	case config.Reserved && config.Name == types.MQTTQueueName:
+		// The catch-all queue holds a copy of what every other queue was sent.
+		// Without consumers of its own nobody is waiting for those.
+		tail, err := m.queueStore.Tail(ctx, config.Name)
+		return tail, err == nil, err
+	case config.MessageTTL > 0:
+		expired, err := m.offsetByTime(ctx, config.Name, time.Now().Add(-config.MessageTTL))
+		return expired, err == nil, err
+	default:
+		return 0, false, nil
+	}
+}
+
 func (m *Manager) computeRetentionOffset(ctx context.Context, config *types.QueueConfig) (uint64, bool) {
 	if config == nil {
 		return 0, false

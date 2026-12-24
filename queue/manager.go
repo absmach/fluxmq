@@ -1990,17 +1990,9 @@ func (m *Manager) processRetention() {
 	}
 
 	for _, queueConfig := range queues {
-		// Get minimum committed offset across queue-mode groups
-		minCommitted, err := m.consumerManager.GetMinCommittedOffsetByMode(ctx, queueConfig.Name, types.GroupModeQueue)
-		if err != nil {
+		truncateOffset, ok, err := m.truncationOffset(ctx, &queueConfig)
+		if err != nil || !ok {
 			continue
-		}
-
-		truncateOffset := minCommitted
-		if retentionOffset, hasRetention := m.computeRetentionOffset(ctx, &queueConfig); hasRetention {
-			if retentionOffset < truncateOffset {
-				truncateOffset = retentionOffset
-			}
 		}
 
 		// Truncate log up to the safe offset.
