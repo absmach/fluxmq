@@ -45,8 +45,6 @@ const (
 	IndexVersion     uint8 = 1
 	TimeIndexVersion uint8 = 1
 	BatchVersion     uint8 = 1
-	CursorVersion    uint8 = 1
-	PELVersion       uint8 = 1
 )
 
 // Compression types.
@@ -136,16 +134,6 @@ type PELEntry struct {
 	DeliveryCount uint16
 }
 
-// PELOperation represents an operation type in the PEL log.
-type PELOperation uint8
-
-const (
-	PELOpAdd    PELOperation = 1
-	PELOpAck    PELOperation = 2
-	PELOpClaim  PELOperation = 3
-	PELOpExpire PELOperation = 4
-)
-
 // SegmentInfo contains metadata about a segment.
 type SegmentInfo struct {
 	BaseOffset   uint64
@@ -168,9 +156,8 @@ const (
 	DefaultReadBufferSize       = 32 * 1024   // 32KB
 	DefaultSyncInterval         = time.Second
 	DefaultTimeIndexMinInterval = time.Second
-	DefaultRetentionBytes       = 0     // No limit
-	DefaultRetentionDuration    = 0     // No limit
-	DefaultPELCompactThreshold  = 10000 // Compact after 10k operations
+	DefaultRetentionBytes       = 0 // No limit
+	DefaultRetentionDuration    = 0 // No limit
 )
 
 // File extensions.
@@ -178,7 +165,5 @@ const (
 	SegmentExtension   = ".seg"
 	IndexExtension     = ".idx"
 	TimeIndexExtension = ".tix"
-	CursorExtension    = ".cur"
-	PELExtension       = ".pel"
 	TempExtension      = ".tmp"
 )
