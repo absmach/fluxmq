@@ -59,6 +59,7 @@ func TestQueueInspectionIsReadOnlyAndPreservesOffsets(t *testing.T) {
 		t.Fatal("write route exposed")
 	}
 }
+
 func TestQueueServiceUnavailableAndOversize(t *testing.T) {
 	for _, response := range []string{strings.Repeat("x", (8<<20)+1), "invalid json"} {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, response) }))
@@ -81,6 +82,7 @@ func TestQueueServiceUnavailableAndOversize(t *testing.T) {
 		t.Fatal("disabled queue service hidden")
 	}
 }
+
 func TestDemoQueueReadBounds(t *testing.T) {
 	c := newCollector(nil, true)
 	c.publish(demoSnapshot(time.Now()))

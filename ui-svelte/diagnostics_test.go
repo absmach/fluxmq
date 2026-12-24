@@ -10,6 +10,7 @@ func diagnosticSnapshot(at int64, healthy bool, ack, pending, incoming float64) 
 	protocol, _ := json.Marshal(map[string]any{"mqtt": map[string]any{"messages": map[string]any{"received": incoming}}})
 	return snapshot{Timestamp: at, Nodes: []node{{ID: "n", Healthy: healthy, QueueMetrics: queue, ProtocolMetrics: protocol}}, Points: map[string]point{"n": {Time: at}, "all": {Time: at}}}
 }
+
 func TestDiagnosticHistoryRatesGaugesAndResets(t *testing.T) {
 	c := newCollector(nil, false)
 	c.publish(diagnosticSnapshot(10000, true, 100, 9, 200))
@@ -39,6 +40,7 @@ func TestDiagnosticHistoryRatesGaugesAndResets(t *testing.T) {
 		t.Fatal("history not replayed on connection")
 	}
 }
+
 func TestDiagnosticHistoryScopeAndMissingFields(t *testing.T) {
 	previous := diagnosticSnapshot(10000, true, 100, 9, 200)
 	next := diagnosticSnapshot(12000, true, 120, 12, 240)

@@ -94,6 +94,7 @@ func (c *collector) queueRead(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(data)
 }
+
 func (c *collector) queueRPC(ctx context.Context, base, method string, args map[string]any) ([]byte, error) {
 	body, _ := json.Marshal(args)
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/fluxmq.queue.v1.QueueService/"+method, bytes.NewReader(body))
@@ -125,6 +126,7 @@ func (c *collector) queueRPC(ctx context.Context, base, method string, args map[
 	}
 	return data, nil
 }
+
 func demoQueueRead(action, name, group, offset string) (any, bool) {
 	names := []string{"device-events", "telemetry-archive", "command-delivery"}
 	configs := make([]map[string]any, 0, len(names))
