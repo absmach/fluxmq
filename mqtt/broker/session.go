@@ -902,7 +902,7 @@ func (b *Broker) handleDisconnect(s *session.Session, cause session.DisconnectCa
 	}
 
 	b.persistSessionInfo(s)
-	publishWill = b.takeDueWill(s)
+	publishWill = b.takeDueWill(context.Background(), s)
 	if cause.DiscardsWill() {
 		// The Will died with the clean disconnect that asked for it to be
 		// dropped, and so must any delayed record of an earlier one.
@@ -924,7 +924,7 @@ func (b *Broker) handleDisconnect(s *session.Session, cause session.DisconnectCa
 // takeDueWill takes the Will of a session whose connection has ended and
 // returns it if it is to be published now. Any other is stored until its delay
 // has passed. Must be called with the session's key lock held.
-func (b *Broker) takeDueWill(s *session.Session) *storage.WillMessage {
+func (b *Broker) takeDueWill(ctx context.Context, s *session.Session) *storage.WillMessage {
 	will := s.TakeWill()
 	switch {
 	case will == nil:
@@ -936,7 +936,7 @@ func (b *Broker) takeDueWill(s *session.Session) *storage.WillMessage {
 	case b.stores.wills != nil:
 		// Only delayed Wills survive in storage. attachSession cancels this
 		// record atomically if the persistent session reconnects in time.
-		b.stores.wills.Set(context.Background(), s.ID, will) //nolint:errcheck // best-effort delayed-Will persistence
+		b.stores.wills.Set(ctx, s.ID, will) //nolint:errcheck // best-effort delayed-Will persistence
 	}
 	return nil
 }

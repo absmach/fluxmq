@@ -215,12 +215,12 @@ func (b *Broker) Shutdown(ctx context.Context, drainTimeout time.Duration) error
 		select {
 		case <-ctx.Done():
 			b.telemetry.logger.Warn("Shutdown cancelled by context")
-			return b.Close()
+			return b.close(ctx)
 		case <-ticker.C:
 			count := b.connectedSessionCount()
 			if count == 0 {
 				b.telemetry.logger.Info("All sessions disconnected")
-				return b.Close()
+				return b.close(ctx)
 			}
 			if time.Now().After(drainDeadline) {
 				b.telemetry.logger.Info("Drain timeout reached", "remaining_sessions", count)
@@ -228,7 +228,7 @@ func (b *Broker) Shutdown(ctx context.Context, drainTimeout time.Duration) error
 				if b.cluster != nil {
 					b.transferActiveSessions(ctx)
 				}
-				return b.Close()
+				return b.close(ctx)
 			}
 			b.telemetry.logger.Info("Waiting for sessions to drain", "remaining", count)
 		}
@@ -281,6 +281,12 @@ func (b *Broker) transferActiveSessions(ctx context.Context) {
 
 // Close shuts down the broker immediately.
 func (b *Broker) Close() error {
+	return b.close(context.Background())
+}
+
+// close does not stop when ctx ends: by then the sessions still have to be
+// stored.
+func (b *Broker) close(ctx context.Context) error {
 	if !b.closed.CompareAndSwap(false, true) {
 		return nil
 	}
@@ -288,7 +294,7 @@ func (b *Broker) Close() error {
 	close(b.stopCh)
 	b.wg.Wait()
 
-	b.closeSessions()
+	b.closeSessions(context.WithoutCancel(ctx))
 
 	// Close webhook notifier if enabled
 	if b.telemetry.webhooks != nil {
@@ -321,9 +327,12 @@ func (b *Broker) Close() error {
 // return, and the stores must not close, before that work is done. Cluster
 // records are left to the node's lease, so an unreachable cluster cannot hold
 // up the shutdown.
-func (b *Broker) closeSessions() {
+func (b *Broker) closeSessions(ctx context.Context) {
 	b.globalMu.Lock()
 	defer b.globalMu.Unlock()
+
+	notifyCtx, cancel := context.WithTimeout(withoutQuotaWait(ctx), closeNotifyTimeout)
+	defer cancel()
 
 	var sessions []*session.Session
 	b.sessionsMap.ForEach(func(s *session.Session) { sessions = append(sessions, s) })
@@ -339,7 +348,7 @@ func (b *Broker) closeSessions() {
 			disconnected = append(disconnected, s.ID)
 		}
 		if s.State() == session.StateDisconnected {
-			if will := b.takeDueWill(s); will != nil {
+			if will := b.takeDueWill(ctx, s); will != nil {
 				dueWills = append(dueWills, will)
 			}
 		}
@@ -348,15 +357,13 @@ func (b *Broker) closeSessions() {
 
 	// Published before the sessions are written, so that a Will reaches the
 	// offline queues of the persistent sessions subscribed to it.
-	ctx, cancel := context.WithTimeout(readLoopContext, closeNotifyTimeout)
-	defer cancel()
 	for _, will := range dueWills {
-		if err := b.publishWillMessage(ctx, will); err != nil {
+		if err := b.publishWillMessage(notifyCtx, will); err != nil {
 			b.logError("publish_will_on_close", err, slog.String("client_id", will.ClientID))
 		}
 	}
 	for _, clientID := range disconnected {
-		b.emitClientDisconnected(ctx, clientID, disconnectReasonError)
+		b.emitClientDisconnected(notifyCtx, clientID, disconnectReasonError)
 	}
 
 	// Finish the deliveries still in progress before writing the sessions.
@@ -365,13 +372,13 @@ func (b *Broker) closeSessions() {
 	}
 
 	for _, s := range sessions {
-		b.closeSession(s)
+		b.closeSession(ctx, s)
 	}
 }
 
 // closeSession stores a disconnected session, or deletes what was stored of one
 // that ends with its connection, and gives it up.
-func (b *Broker) closeSession(s *session.Session) {
+func (b *Broker) closeSession(ctx context.Context, s *session.Session) {
 	sessionLock := b.sessionLocks.Key(s.ID)
 	sessionLock.Lock()
 	defer sessionLock.Unlock()
@@ -380,7 +387,7 @@ func (b *Broker) closeSession(s *session.Session) {
 	b.sessionsMap.Delete(s.ID)
 
 	if s.ExpiryInterval == 0 {
-		if err := b.deleteDurableSessionState(context.Background(), s.ID); err != nil {
+		if err := b.deleteDurableSessionState(ctx, s.ID); err != nil {
 			b.logError("delete_session_on_close", err, slog.String("client_id", s.ID))
 		}
 		return
