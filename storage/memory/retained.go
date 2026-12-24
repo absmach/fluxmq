@@ -78,12 +78,9 @@ func (s *RetainedStore) Match(ctx context.Context, filter string) ([]*message.En
 
 	var result []*message.Envelope
 
-	// Special case: "#" matches all non-system topics
-	if filter == "#" {
-		for topic, msg := range s.data {
-			if !strings.HasPrefix(topic, "$") {
-				result = append(result, msg.Clone())
-			}
+	if !strings.ContainsAny(filter, "+#") {
+		if msg, ok := s.data[filter]; ok {
+			result = append(result, msg.Clone())
 		}
 		return result, nil
 	}
