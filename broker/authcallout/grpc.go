@@ -108,23 +108,13 @@ func (c *GRPCClient) authorize(ctx context.Context, externalID, topic string, ac
 		})
 	}, retriableError)
 	if err != nil {
-		c.Logger.Info("auth_callout_authorize",
-			slog.String("external_id", externalID),
-			slog.String("topic", topic),
-			slog.String("action", action.String()),
-			slog.String("status", "error"),
-			slog.String("error", err.Error()))
+		c.logAuthorize(ctx, externalID, topic, action.String(), false, err)
 		return false
 	}
 
 	res := result.(*connect.Response[authv1.AuthzRes])
 	msg := res.Msg
-	c.Logger.Info("auth_callout_authorize",
-		slog.String("external_id", externalID),
-		slog.String("topic", topic),
-		slog.String("action", action.String()),
-		slog.String("status", "ok"),
-		slog.Bool("authorized", msg.GetAuthorized()))
+	c.logAuthorize(ctx, externalID, topic, action.String(), msg.GetAuthorized(), nil)
 
 	return msg.GetAuthorized()
 }
