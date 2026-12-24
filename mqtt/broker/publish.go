@@ -140,20 +140,11 @@ func (b *Broker) PublishWill(ctx context.Context, clientID string) error {
 	return b.stores.wills.Delete(ctx, clientID)
 }
 
-// publishWillMessage distributes a Will message. Used both for stored Wills
-// (PublishWill) and for the Will of a connection displaced by a takeover.
+// publishWillMessage publishes a Will as its client would have: a retained one
+// is stored, and one for a queue is queued.
 func (b *Broker) publishWillMessage(ctx context.Context, will *storage.WillMessage) error {
-	// Persisted Will payloads are byte slices; ingress copies them into an
-	// immutable broker buffer.
-	msg := message.New(will.Topic, will.Payload)
-	msg.BrokerMeta.Source.ClientID = will.ClientID
-	msg.BrokerMeta.Delivery.QoS = will.QoS
-	msg.BrokerMeta.Delivery.Retain = will.Retain
-	msg.PublisherMeta.Properties = message.NewPropertyMap(will.Properties)
-
-	err := b.distribute(ctx, msg)
-	message.Release(msg)
-	return err
+	return b.Publish(ctx, newMQTTEnvelope(will.Topic, will.Payload, will.ClientID,
+		will.Properties[message.PropertyExternalID], will.QoS, will.Retain, will.Properties))
 }
 
 // handleRetained stores or clears a retained message.
@@ -669,16 +660,9 @@ func (b *Broker) triggerWills() {
 			continue
 		}
 
-		// Create a broker-owned envelope from the persisted Will payload.
-		msg := message.New(will.Topic, will.Payload)
-		msg.BrokerMeta.Source.ClientID = will.ClientID
-		msg.BrokerMeta.Delivery.QoS = will.QoS
-		msg.BrokerMeta.Delivery.Retain = will.Retain
-		msg.PublisherMeta.Properties = message.NewPropertyMap(will.Properties)
-
-		b.distribute(ctx, msg) //nolint:errcheck // fire-and-forget will message distribution
-
-		message.Release(msg)
+		if err := b.publishWillMessage(ctx, will); err != nil {
+			b.logError("publish_delayed_will", err, slog.String("client_id", will.ClientID))
+		}
 	}
 }
 
