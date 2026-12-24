@@ -139,6 +139,7 @@ type unackedDelivery struct {
 type pendingDelivery struct {
 	consumerTag string
 	queue       string
+	queueName   string
 	topic       string
 	payload     []byte
 	props       map[string]string
@@ -248,7 +249,7 @@ func (ch *Channel) handleMethod(decoded any) error {
 	case *codec.BasicRecover:
 		return ch.handleBasicRecover(m)
 	case *codec.BasicRecoverAsync:
-		return ch.handleBasicRecoverAsync(m)
+		return ch.recoverUnacked(m.Requeue, codec.MethodBasicRecoverAsync)
 
 	// Tx
 	case *codec.TxSelect:
@@ -934,11 +935,15 @@ func (ch *Channel) enqueueDelivery(cons *consumer, topic string, payload []byte,
 	ch.pendingDeliveries = append(ch.pendingDeliveries, pendingDelivery{
 		consumerTag: cons.tag,
 		queue:       cons.queue,
+		queueName:   cons.queueName,
 		topic:       topic,
 		payload:     cpPayload,
 		props:       cpProps,
 	})
 	ch.pendingMu.Unlock()
+	if ch.closed.Load() {
+		ch.returnHeld(ch.takeBuffered(""))
+	}
 }
 
 func (ch *Channel) drainPending() {
@@ -1085,6 +1090,15 @@ func (ch *Channel) sendDelivery(cons *consumer, topic string, payload []byte, pr
 	bodyFrames := buildBodyFrames(ch.id, payload, ch.conn.frameMax)
 	frames := append([]*codec.Frame{methodFrame, headerFrame}, bodyFrames...)
 	if err := ch.conn.writeChannelFrames(ch, frames...); err != nil {
+		// The channel may have closed, and given back what it held, before this
+		// delivery was added.
+		if errors.Is(err, errChannelClosed) {
+			if cons.noAck {
+				ch.returnHeld([]*unackedDelivery{delivery})
+			} else {
+				ch.returnHeld(ch.takeUnacked())
+			}
+		}
 		return err
 	}
 
@@ -1693,6 +1707,7 @@ func (ch *Channel) handleBasicCancel(m *codec.BasicCancel) error {
 			if registrationUnused := ch.conn.releaseQueueRegistration(cons); registrationUnused && qm != nil {
 				qm.Unsubscribe(ctx, cons.queueName, cons.pattern, clientID, cons.groupID) //nolint:errcheck // best-effort cleanup on final consumer cancel
 			}
+			ch.returnHeld(ch.takeBuffered(cons.tag))
 		}
 
 		if cons.queueName == "" {
@@ -1825,15 +1840,6 @@ func (ch *Channel) applyBasicNack(m *codec.BasicNack) {
 		}
 	}
 	ch.drainPending()
-}
-
-func (ch *Channel) handleBasicRecover(_ *codec.BasicRecover) error {
-	// Redeliver all unacked messages - simplified: just ack them
-	return ch.conn.writeMethod(ch.id, &codec.BasicRecoverOk{})
-}
-
-func (ch *Channel) handleBasicRecoverAsync(_ *codec.BasicRecoverAsync) error {
-	return nil
 }
 
 func (ch *Channel) ackDelivery(ud *unackedDelivery) {
@@ -2012,6 +2018,8 @@ func (ch *Channel) cleanup() {
 			}
 		}
 	}
+
+	ch.returnHeld(append(ch.takeUnacked(), ch.takeBuffered("")...))
 }
 
 // cancelConsumerByQueue sends a server-initiated basic.cancel for any consumer

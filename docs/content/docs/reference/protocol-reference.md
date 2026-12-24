@@ -55,6 +55,8 @@ See [MQTT client](/clients/mqtt) for usage examples.
 - `queue.declare` reports the messages that wait for a consumer and the number of consumers
 - `queue.purge` removes the messages that wait for a consumer. Messages that a consumer holds unacknowledged stay. Streams cannot be purged
 - `queue.delete` deletes the queue with its messages and cancels its consumers. `if-unused` and `if-empty` are supported
+- `basic.recover` returns every message that the channel has not settled to its queue. `requeue=false` is refused with 540 (not implemented)
+- When a channel closes or a consumer is cancelled, messages that it can no longer deliver or settle go back to the queue
 
 With external authorization, `queue.purge` needs permission to subscribe to `$queue/<queue>`, and `queue.delete` needs permission to publish and to subscribe.
 
