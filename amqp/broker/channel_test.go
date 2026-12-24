@@ -930,16 +930,10 @@ func TestPublishOriginHeadersTrustBoundary(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ch, _ := newTestChannelWithPolicy(t, tc.policy)
-			clientID := PrefixedClientID(ch.conn.connID)
 
 			// Both identity sources are populated so the assertion shows which one
 			// the publish path chose rather than which one happened to be set.
-			engine := corebroker.NewAuthEngine(nil, nil)
-			engine.SetExternalID(clientID, authedID)
-			ch.conn.broker.SetAuthEngine(engine)
-			if tc.policy != nil {
-				tc.policy.externalAuth = engine
-			}
+			ch.conn.externalIdentity = authedID
 
 			require.NoError(t, ch.conn.broker.router.Subscribe("mqtt-client", testTelemetryRoom1, 1, storage.SubscribeOptions{}))
 

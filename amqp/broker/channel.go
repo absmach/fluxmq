@@ -604,7 +604,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 	}
 	if relayedID != "" {
 		props[message.PropertyExternalID] = relayedID
-	} else if externalID := ch.conn.externalID(clientID); externalID != "" {
+	} else if externalID := ch.conn.externalID(); externalID != "" {
 		props[message.PropertyExternalID] = externalID
 	}
 
@@ -660,7 +660,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 				"auth_mode", "local",
 				"outcome", "denied",
 				"reason", "publish_acl_changed",
-				"principal_id", ch.conn.externalID(clientID),
+				"principal_id", ch.conn.externalID(),
 				"exchange", method.Exchange,
 				"routing_key", method.RoutingKey)
 			_ = ch.sendChannelClose(codec.AccessRefused, "publish not authorized", codec.ClassBasic, codec.MethodBasicPublish)
@@ -670,7 +670,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		hookReq, ok := ch.conn.applyHook(context.Background(), corebroker.BlockingHookRequest{
 			Hook:       corebroker.HookAuthOnPublish,
 			ClientID:   clientID,
-			ExternalID: ch.conn.externalID(clientID),
+			ExternalID: ch.conn.externalID(),
 			Topic:      topic,
 			Payload:    body,
 			Properties: props,
@@ -682,7 +682,7 @@ func (ch *Channel) publish(method *codec.BasicPublish, header *codec.ContentHead
 		}
 		topic, body, props = hookReq.Topic, hookReq.Payload, hookReq.Properties
 		if auth := policy.externalAuth; auth != nil {
-			if !auth.CanPublish(ch.conn.ctx, clientID, topic) {
+			if !auth.CanPublishIdentity(ch.conn.ctx, ch.conn.authorizationIdentity(), topic) {
 				ch.conn.logger.Warn("publish denied", "client_id", clientID, "topic", topic)
 				_ = ch.sendChannelClose(codec.AccessRefused, "publish not authorized", codec.ClassBasic, codec.MethodBasicPublish)
 				return
@@ -1470,7 +1470,7 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 	}
 
 	clientID := PrefixedClientID(ch.conn.connID)
-	externalID := ch.conn.externalID(clientID)
+	externalID := ch.conn.externalID()
 	queueFilter := m.Queue
 
 	req, ok := ch.conn.applyHook(context.Background(), corebroker.BlockingHookRequest{
@@ -1486,7 +1486,7 @@ func (ch *Channel) handleBasicConsume(m *codec.BasicConsume) error {
 	queueFilter = req.Topic
 
 	if auth := ch.conn.connectionPolicy().externalAuth; auth != nil {
-		if !auth.CanSubscribe(ch.conn.ctx, clientID, queueFilter) {
+		if !auth.CanSubscribeIdentity(ch.conn.ctx, ch.conn.authorizationIdentity(), queueFilter) {
 			ch.conn.logger.Warn("subscribe denied", "client_id", clientID, "filter", queueFilter)
 			return ch.sendChannelClose(codec.AccessRefused, "subscribe not authorized", codec.ClassBasic, codec.MethodBasicConsume)
 		}
