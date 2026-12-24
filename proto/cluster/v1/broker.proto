@@ -159,6 +159,11 @@ message QueuedMessage {
 message Subscription {
   string filter = 1;
   uint32 qos = 2;
+  bool no_local = 3;
+  bool retain_as_published = 4;
+  uint32 retain_handling = 5;
+  string consumer_group = 6;
+  string share_name = 7;
 }
 
 message WillMessage {
@@ -168,6 +173,8 @@ message WillMessage {
   bool retain = 4;
   uint32 delay = 5;
   int64 disconnect_time = 6;
+  uint32 expiry = 7;
+  map<string, string> properties = 8;
 }
 
 // =============================================================================
