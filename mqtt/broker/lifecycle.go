@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"time"
 
@@ -14,10 +15,15 @@ import (
 	"github.com/absmach/fluxmq/mqtt/packets"
 	v5 "github.com/absmach/fluxmq/mqtt/packets/v5"
 	"github.com/absmach/fluxmq/mqtt/session"
+	"github.com/absmach/fluxmq/storage"
 )
 
 // retryCheckInterval is how often we check for expired inflight messages.
 const retryCheckInterval = 1 * time.Second
+
+// closeNotifyTimeout bounds publishing Wills and running disconnect hooks while
+// the broker closes, which may depend on peers that are gone already.
+const closeNotifyTimeout = 5 * time.Second
 
 // runSession runs the main packet loop for a session using a protocolHandler.
 // It handles both packet reading and message retry checking in a single goroutine
@@ -282,6 +288,8 @@ func (b *Broker) Close() error {
 	close(b.stopCh)
 	b.wg.Wait()
 
+	b.closeSessions()
+
 	// Close webhook notifier if enabled
 	if b.telemetry.webhooks != nil {
 		if err := b.telemetry.webhooks.Close(); err != nil {
@@ -303,23 +311,80 @@ func (b *Broker) Close() error {
 		}
 	}
 
+	return nil
+}
+
+// closeSessions ends every connection and writes to storage what the next
+// process needs to resume the sessions.
+//
+// It does the work of the disconnect callback itself, because Close must not
+// return, and the stores must not close, before that work is done. Cluster
+// records are left to the node's lease, so an unreachable cluster cannot hold
+// up the shutdown.
+func (b *Broker) closeSessions() {
 	b.globalMu.Lock()
 	defer b.globalMu.Unlock()
 
-	b.sessionsMap.ForEach(func(s *session.Session) {
+	var sessions []*session.Session
+	b.sessionsMap.ForEach(func(s *session.Session) { sessions = append(sessions, s) })
+
+	var disconnected []string
+	var dueWills []*storage.WillMessage
+	for _, s := range sessions {
+		sessionLock := b.sessionLocks.Key(s.ID)
+		sessionLock.Lock()
+		s.SetOnDisconnectWithCause(nil)
 		if s.IsConnected() {
 			s.Disconnect(false, v5.DisconnectServerShuttingDown) //nolint:errcheck // best-effort disconnect during broker close
-		} else {
-			// For already-disconnected sessions, persist any queued messages
-			b.persistOfflineQueue(s)
+			disconnected = append(disconnected, s.ID)
 		}
-	})
-	b.sessionsMap.Clear()
+		if s.State() == session.StateDisconnected {
+			if will := b.takeDueWill(s); will != nil {
+				dueWills = append(dueWills, will)
+			}
+		}
+		sessionLock.Unlock()
+	}
 
-	// Drain and stop async fan-out workers after sessions are closed.
+	// Published before the sessions are written, so that a Will reaches the
+	// offline queues of the persistent sessions subscribed to it.
+	ctx, cancel := context.WithTimeout(readLoopContext, closeNotifyTimeout)
+	defer cancel()
+	for _, will := range dueWills {
+		if err := b.publishWillMessage(ctx, will); err != nil {
+			b.logError("publish_will_on_close", err, slog.String("client_id", will.ClientID))
+		}
+	}
+	for _, clientID := range disconnected {
+		b.emitClientDisconnected(ctx, clientID, disconnectReasonError)
+	}
+
+	// Finish the deliveries still in progress before writing the sessions.
 	if b.fanOutPool != nil {
 		b.fanOutPool.Close()
 	}
 
-	return nil
+	for _, s := range sessions {
+		b.closeSession(s)
+	}
+}
+
+// closeSession stores a disconnected session, or deletes what was stored of one
+// that ends with its connection, and gives it up.
+func (b *Broker) closeSession(s *session.Session) {
+	sessionLock := b.sessionLocks.Key(s.ID)
+	sessionLock.Lock()
+	defer sessionLock.Unlock()
+
+	// A disconnect callback still waiting for the lock finds the session gone.
+	b.sessionsMap.Delete(s.ID)
+
+	if s.ExpiryInterval == 0 {
+		if err := b.deleteDurableSessionState(context.Background(), s.ID); err != nil {
+			b.logError("delete_session_on_close", err, slog.String("client_id", s.ID))
+		}
+		return
+	}
+	b.persistSessionInfo(s)
+	b.persistSessionMessages(s)
 }
