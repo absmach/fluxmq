@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ type channelQueueManager interface {
 	corebroker.QueueStreamOps
 	CreateQueue(ctx context.Context, config qtypes.QueueConfig) error
 	GetQueue(ctx context.Context, queueName string) (*qtypes.QueueConfig, error)
+	DeleteQueue(ctx context.Context, queueName string) error
 }
 
 // durableStreamQueuePublisher is intentionally separate from the general
@@ -39,6 +42,14 @@ type channelQueueManager interface {
 // the concrete manager can target and durably sync one exact stream.
 type durableStreamQueuePublisher interface {
 	PublishToDurableStream(ctx context.Context, queueName string, msg *message.Envelope) error
+}
+
+// queueMaintainer empties queues and tells how far they are in use. It is
+// separate from the general queue-manager interface, which is a stable contract
+// that existing implementations must keep satisfying.
+type queueMaintainer interface {
+	PurgeQueue(ctx context.Context, queueName string) (uint64, error)
+	QueueUsage(ctx context.Context, queueName string) (qtypes.QueueUsage, error)
 }
 
 // IsAMQP091Client checks if a client ID belongs to an AMQP 0.9.1 client.
@@ -323,7 +334,7 @@ func (b *Broker) Publish(ctx context.Context, topic string, payload []byte, prop
 				continue
 			}
 			c := val.(*Connection)
-			c.deliverMessage(topic, payload, props)
+			c.deliverMessage(topic, payload, props) //nolint:contextcheck // a delivery settles with the context of its own connection
 			continue
 		}
 		if b.crossDeliver != nil {
@@ -379,7 +390,7 @@ func (b *Broker) ForwardPublish(ctx context.Context, msg *message.Envelope) erro
 		if c.connectionPolicy().carriesReservedProperties() {
 			projection = message.TrustedServiceProjection
 		}
-		c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+		c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	}
 
 	return nil
@@ -401,7 +412,7 @@ func (b *Broker) DeliverToClient(ctx context.Context, clientID string, msg *mess
 	if c.connectionPolicy().carriesReservedProperties() {
 		projection = message.TrustedServiceProjection
 	}
-	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	return nil
 }
 
@@ -419,7 +430,7 @@ func (b *Broker) DeliverToClusterMessage(ctx context.Context, clientID string, m
 	if c.connectionPolicy().carriesReservedProperties() {
 		projection = message.TrustedServiceProjection
 	}
-	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection))
+	c.deliverMessage(msg.Topic, msg.PayloadBytes(), message.ProjectProperties(msg, projection)) //nolint:contextcheck // a delivery settles with the context of its own connection
 	return nil
 }
 
@@ -440,6 +451,21 @@ func (b *Broker) CancelConsumers(queueName, groupID string, clientIDs []string) 
 	}
 }
 
+// cancelQueueConsumers ends every consumer of a queue on this node, and tells
+// its client with a basic.cancel.
+func (b *Broker) cancelQueueConsumers(ctx context.Context, queueName string) {
+	b.connections.Range(func(_, val any) bool {
+		conn := val.(*Connection)
+		conn.channelsMu.RLock()
+		channels := slices.Collect(maps.Values(conn.channels))
+		conn.channelsMu.RUnlock()
+		for _, ch := range channels {
+			ch.cancelQueueConsumers(ctx, queueName)
+		}
+		return true
+	})
+}
+
 // Close gracefully shuts down the broker.
 func (b *Broker) Close() error {
 	b.connections.Range(func(key, val any) bool {
@@ -458,5 +484,5 @@ func (b *Broker) LocalDeliverPubSub(ctx context.Context, clientID string, topic 
 	if !ok {
 		return
 	}
-	val.(*Connection).deliverMessage(topic, payload, props)
+	val.(*Connection).deliverMessage(topic, payload, props) //nolint:contextcheck // a delivery settles with the context of its own connection
 }

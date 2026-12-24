@@ -1598,6 +1598,35 @@ func (m *Manager) CommitOffset(ctx context.Context, queueName, groupID string, o
 	return m.groupStore.UpdateCommitted(ctx, queueName, groupID, offset)
 }
 
+// SkipTo moves a group past every message below offset that it has not claimed
+// yet, and returns the first offset it still needs. Claimed messages stay
+// pending.
+func (m *Manager) SkipTo(ctx context.Context, queueName, groupID string, offset uint64) (uint64, error) {
+	groupLock := m.groupLocks.KeyPair(queueName, groupID)
+	groupLock.Lock()
+	defer groupLock.Unlock()
+
+	group, err := m.groupStore.GetConsumerGroup(ctx, queueName, groupID)
+	if err != nil {
+		return 0, err
+	}
+	if group.CursorView().Cursor < offset {
+		if err := m.groupStore.UpdateCursor(ctx, queueName, groupID, offset); err != nil {
+			return 0, err
+		}
+		if group, err = m.groupStore.GetConsumerGroup(ctx, queueName, groupID); err != nil {
+			return 0, err
+		}
+	}
+	if err := m.advanceCommitted(ctx, group); err != nil {
+		return 0, err
+	}
+	if group, err = m.groupStore.GetConsumerGroup(ctx, queueName, groupID); err != nil {
+		return 0, err
+	}
+	return group.CursorView().Committed, nil
+}
+
 // GetMinCommittedOffset returns the minimum committed offset across all groups for a stream.
 // This is the global safe point for log truncation.
 func (m *Manager) GetMinCommittedOffset(ctx context.Context, queueName string) (uint64, error) {

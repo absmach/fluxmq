@@ -45,12 +45,20 @@ See [MQTT client](/clients/mqtt) for usage examples.
 
 ## AMQP 0.9.1
 
-- Direct queue publish: use `$queue/` prefix as routing key with the default exchange
+- Direct queue publish: use `$queue/` prefix, or the name of a declared queue, as routing key with the default exchange
 - Stream queue publish: use queue name as routing key (without `$queue/` prefix) after declaring with `x-queue-type: stream`
 - Exchange-based routing: declare an exchange, bind a queue, and publish via the exchange — the channel translates this to `$queue/<queue>/<routing-key>`
 - Consumer groups: set via `x-consumer-group` argument on `basic.consume`
 - Stream cursor positioning: set via `x-stream-offset` argument on `basic.consume`
 - Acknowledgments: `basic.ack`, `basic.nack`, `basic.reject` map directly to queue Ack/Nack/Reject
+
+- `queue.declare` reports the messages that wait for a consumer and the number of consumers
+- `queue.purge` removes the messages that wait for a consumer. Messages that a consumer holds unacknowledged stay. Streams cannot be purged
+- `queue.delete` deletes the queue with its messages and cancels its consumers. `if-unused` and `if-empty` are supported
+
+With external authorization, `queue.purge` needs permission to subscribe to `$queue/<queue>`, and `queue.delete` needs permission to publish and to subscribe.
+
+In a cluster, a queue without replication keeps its messages on the node that took the publish. `queue.purge` and `queue.delete` act on the node that the client is connected to.
 
 ### Exchanges and Bindings
 

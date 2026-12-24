@@ -232,6 +232,11 @@ func (a *Adapter) DeleteQueue(ctx context.Context, queueName string) error {
 	// Remove from topic index
 	a.topicIndex.RemoveQueue(queueName)
 
+	// Before the queue, so an interrupted deletion cannot leave old positions
+	// for the next queue of this name.
+	if err := a.clearGroups(ctx, queueName); err != nil {
+		return err
+	}
 	if err := a.queueStore.Delete(queueName); err != nil {
 		return err
 	}
@@ -242,6 +247,28 @@ func (a *Adapter) DeleteQueue(ctx context.Context, queueName string) error {
 		return err
 	}
 	return a.dedupe.state.forget(queueName)
+}
+
+// clearGroups deletes a queue's groups. One that still has consumers is reset
+// instead: they stay subscribed, and a new queue of this name serves them.
+func (a *Adapter) clearGroups(ctx context.Context, queueName string) error {
+	groups, err := a.groupStore.List(queueName)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
+		if group.ConsumerCount() > 0 {
+			group.SetCursor(0, 0)
+			group.ClearPending()
+			err = a.groupStore.Save(group)
+		} else {
+			err = a.DeleteConsumerGroup(ctx, queueName, group.ID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListQueues returns all queue configurations.
@@ -593,7 +620,14 @@ func (a *Adapter) UpdateConsumerGroup(ctx context.Context, group *types.Consumer
 
 // DeleteConsumerGroup removes a consumer group.
 func (a *Adapter) DeleteConsumerGroup(ctx context.Context, queueName, groupID string) error {
-	return a.groupStore.Delete(queueName, groupID)
+	if err := a.groupStore.Delete(queueName, groupID); err != nil {
+		return err
+	}
+	// The log store holds the group's cursor and pending entries.
+	if err := a.store.DeleteConsumerGroup(queueName, groupID); err != nil && !errors.Is(err, ErrQueueNotFound) {
+		return err
+	}
+	return nil
 }
 
 // ListConsumerGroups lists all consumer groups for a queue.
