@@ -5,6 +5,7 @@ package coap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -70,6 +71,10 @@ type Server struct {
 	checkInterval time.Duration
 }
 
+// authFromQuery reads the credentials of a request. The client ID is whatever
+// the request says it is, so requests from different users may carry the same
+// one at the same time; authorization therefore uses the identity a request
+// authenticated as, never one looked up by client ID.
 func authFromQuery(r *mux.Message, remoteAddr string) (clientID, username, password string) {
 	clientID = corebroker.CoAPClientPrefix + remoteAddr
 
@@ -336,14 +341,15 @@ func (s *Server) authorizeRead(w mux.ResponseWriter, r *mux.Message, filter stri
 	}
 	clientID, username, password := authFromQuery(r, remoteAddr)
 	ctx := corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolCoAP)
-	authenticated, externalID, err := s.broker.Authenticate(ctx, clientID, username, password)
+	authenticated, externalID, err := s.broker.ValidateCredentials(ctx, clientID, username, password)
 	if err != nil || !authenticated {
 		s.logger.Warn("coap_read_auth_failed", slog.String("client_id", clientID), slog.String("filter", filter))
 		s.sendResponse(w, codes.Unauthorized, "unauthorized")
 		return "", false
 	}
+	identity := cmp.Or(externalID, clientID)
 	filter, _, ok := s.broker.ApplySubscribeHooks(ctx, clientID, externalID, corebroker.HookProtocolCoAP, filter, 0)
-	if !ok || !s.broker.CanSubscribe(ctx, clientID, filter) {
+	if !ok || !s.broker.CanSubscribeIdentity(ctx, identity, filter) {
 		s.logger.Warn("coap_read_forbidden", slog.String("client_id", clientID), slog.String("filter", filter))
 		s.sendResponse(w, codes.Forbidden, "forbidden")
 		return "", false
@@ -422,7 +428,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 	// Placeholder bridge-level auth hook. A concrete SuperMQ-backed auth
 	// implementation will be wired in a follow-up step.
 	clientID, username, password := authFromQuery(r, remoteAddr)
-	authenticated, externalID, err := s.broker.Authenticate(r.Context(), clientID, username, password)
+	authenticated, externalID, err := s.broker.ValidateCredentials(r.Context(), clientID, username, password)
 	if err != nil || !authenticated {
 		s.logger.Warn("coap_publish_auth_failed",
 			slog.String("client_id", clientID),
@@ -430,6 +436,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 		s.sendResponse(w, codes.Unauthorized, "unauthorized")
 		return
 	}
+	identity := cmp.Or(externalID, clientID)
 	var props map[string]string
 	hookReq, ok := s.broker.ApplyPublishHooks(r.Context(), corebroker.BlockingHookRequest{
 		ClientID:   clientID,
@@ -450,7 +457,7 @@ func (s *Server) handlePublish(w mux.ResponseWriter, r *mux.Message) {
 	}
 	topic, payload, props = hookReq.Topic, hookReq.Payload, hookReq.Properties
 	externalID = hookReq.ExternalID
-	if !s.broker.CanPublish(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolCoAP), clientID, topic) {
+	if !s.broker.CanPublishIdentity(corebroker.WithIngressProtocol(r.Context(), corebroker.HookProtocolCoAP), identity, topic) {
 		s.logger.Warn("coap_publish_forbidden",
 			slog.String("client_id", clientID),
 			slog.String("topic", topic))
