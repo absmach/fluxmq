@@ -181,7 +181,7 @@ func (h *v3Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 		return err
 	}
 
-	sessionPresent := !isNew && !cleanStart
+	sessionPresent := claim.continuesSession && !cleanStart
 	if err := sendV3ConnAck(conn, sessionPresent, v3.ConnAckAccepted); err != nil {
 		s.DisconnectIf(false, epoch, v5.DisconnectUnspecifiedError) //nolint:errcheck // disconnect on failed CONNACK; connection is already broken
 		return err
