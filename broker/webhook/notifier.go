@@ -52,13 +52,14 @@ func NewAtomicNotifier(cfg config.WebhookConfig, brokerID string, sender Sender,
 
 // Notify delivers the event to the current inner notifier, if any.
 func (a *AtomicNotifier) Notify(ctx context.Context, event events.Event) error {
+	// Held while queueing, which does not block, so that no event reaches a
+	// notifier that Close has already drained.
 	a.mu.RLock()
-	n := a.current
-	a.mu.RUnlock()
-	if n == nil {
+	defer a.mu.RUnlock()
+	if a.current == nil {
 		return nil
 	}
-	return n.Notify(ctx, event)
+	return a.current.Notify(ctx, event)
 }
 
 // Reconfigure drains the current notifier and starts a new one with cfg.
@@ -107,8 +108,10 @@ type GenericNotifier struct {
 	sender         Sender
 	logger         *slog.Logger
 	wg             sync.WaitGroup
-	ctx            context.Context
+	ctx            context.Context // done once Close is called
 	cancel         context.CancelFunc
+	sendCtx        context.Context // done once Close gives up on queued events
+	cancelSends    context.CancelFunc
 	includePayload bool
 }
 
@@ -139,6 +142,7 @@ func NewNotifier(cfg config.WebhookConfig, brokerID string, sender Sender, logge
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	sendCtx, cancelSends := context.WithCancel(context.Background())
 
 	// Parse endpoint configurations
 	endpoints := make([]endpointConfig, 0, len(cfg.Endpoints))
@@ -204,6 +208,8 @@ func NewNotifier(cfg config.WebhookConfig, brokerID string, sender Sender, logge
 		logger:         logger,
 		ctx:            ctx,
 		cancel:         cancel,
+		sendCtx:        sendCtx,
+		cancelSends:    cancelSends,
 		includePayload: cfg.IncludePayload,
 	}
 
@@ -326,9 +332,22 @@ func (n *GenericNotifier) worker(id int) {
 	for {
 		select {
 		case <-n.ctx.Done():
+			n.drain()
 			return
 		case job := <-n.eventQueue:
 			n.processJob(job)
+		}
+	}
+}
+
+// drain sends the events still queued at shutdown.
+func (n *GenericNotifier) drain() {
+	for n.sendCtx.Err() == nil {
+		select {
+		case job := <-n.eventQueue:
+			n.processJob(job)
+		default:
+			return
 		}
 	}
 }
@@ -342,8 +361,8 @@ func (n *GenericNotifier) processJob(job eventJob) {
 		return nil, n.sendWebhook(job)
 	})
 	if err != nil {
-		// Retry logic
-		if job.attempt < job.endpoint.retryConfig.MaxAttempts-1 {
+		// Retry logic. A retry waits, which a notifier shutting down does not.
+		if n.ctx.Err() == nil && job.attempt < job.endpoint.retryConfig.MaxAttempts-1 {
 			job.attempt++
 			delay := n.calculateRetryDelay(job.attempt, job.endpoint.retryConfig)
 
@@ -387,7 +406,7 @@ func (n *GenericNotifier) sendWebhook(job eventJob) error {
 	}
 
 	// Create context with endpoint-specific timeout
-	ctx, cancel := context.WithTimeout(context.Background(), job.endpoint.timeout)
+	ctx, cancel := context.WithTimeout(n.sendCtx, job.endpoint.timeout)
 	defer cancel()
 
 	// Delegate to protocol-specific sender
@@ -420,12 +439,13 @@ func pow(base float64, exp float64) float64 {
 	return result
 }
 
-// Close gracefully shuts down the notifier.
+// Close sends the queued events, for at most the shutdown timeout, and stops
+// the notifier. Events waiting for a retry are dropped.
 func (n *GenericNotifier) Close() error {
 	n.logger.Info("shutting down webhook notifier")
 
-	// Stop accepting new events
 	n.cancel()
+	defer n.cancelSends()
 
 	// Wait for queue to drain with timeout
 	done := make(chan struct{})
