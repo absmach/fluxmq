@@ -358,11 +358,13 @@ those copies are discarded periodically.
 
 | Field              | Description                                                                                                                |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `max_message_size` | Queue-level max payload size in bytes. A replicated queue accepts at most `67108864` (64 MiB).                             |
-| `max_depth`        | Max queued message count.                                                                                                  |
+| `max_message_size` | Queue-level max payload size in bytes; larger messages are rejected. A replicated queue accepts at most `67108864` (64 MiB). |
+| `max_depth`        | Max queued message count. Not enforced yet; use `retention.max_length_messages` to bound a queue.                          |
 | `message_ttl`      | Per-message TTL. Messages older than this are skipped at delivery time, and removed when neither `retention` nor consumer progress decides what to keep. `0` disables per-message expiry (default: `168h`). |
 
 ### `queues[].retry`
+
+These settings are stored but not applied yet. On every queue with a dead-letter queue, a message moves there after 5 deliveries.
 
 | Field             | Description                                |
 | ----------------- | ------------------------------------------ |

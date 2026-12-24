@@ -38,8 +38,8 @@ var (
 	// ErrQueueNotReserved is returned when an exact internal publish targets a
 	// queue that is no longer protected as a statically reserved queue.
 	ErrQueueNotReserved = errors.New("queue is not reserved")
-	// ErrQueueMessageTooLarge is returned before append when an exact stream
-	// publish exceeds the target queue's configured maximum message size.
+	// ErrQueueMessageTooLarge is returned before append when a message exceeds
+	// the target queue's configured maximum message size.
 	ErrQueueMessageTooLarge = errors.New("message exceeds queue maximum size")
 	// ErrQueueNotProtected is returned when the exact durable stream publish
 	// path is used for a queue without a registered immutable contract.
