@@ -135,8 +135,11 @@ func TestLeaseRevocationFencesSessionOwnersAndReregistersConsumers(t *testing.T)
 		return etcdKeyExists(t, c, consumerKey) && recorder.containsAll(clientIDs...)
 	}, recoveryWait, pollInterval, "session owners were not fenced or consumer key was not restored")
 
+	// The recovery may have used up the deadline of the setup.
+	readCtx, cancelRead := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelRead()
 	for _, clientID := range clientIDs {
-		_, ok, err := c.GetSessionOwner(ctx, clientID)
+		_, ok, err := c.GetSessionOwner(readCtx, clientID)
 		require.NoError(t, err)
 		assert.False(t, ok)
 	}
