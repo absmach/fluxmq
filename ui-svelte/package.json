@@ -14,16 +14,16 @@
     "test:filters": "node tests/filter-matrix.cjs && node tests/chart-edge-cases.cjs"
   },
   "dependencies": {
-    "svelte": "^5.60.2"
+    "svelte": "^5.61.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@types/node": "^26.6.11",
-    "playwright": "1.65.2",
-    "prettier": "3.10.2",
+    "@types/node": "^26.6.12",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
     "prettier-plugin-svelte": "4.2.0",
-    "svelte-check": "^4.7.9",
+    "svelte-check": "^4.8.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.4"
   }
 }
