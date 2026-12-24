@@ -90,14 +90,17 @@ func TestNackSurvivesRestart(t *testing.T) {
 // a message, so that message goes to others but not to the consumer again.
 func TestSlowConsumerDoesNotGetItsOwnMessageAgain(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.VisibilityTimeout = time.Nanosecond
+	cfg.VisibilityTimeout = 100 * time.Millisecond
 	f, store := openNackFixture(t, t.TempDir(), cfg)
 	t.Cleanup(func() { _ = store.Close() })
 	f.fill(t)
 
-	assert.Empty(t, f.deliver(t))
+	for start := time.Now(); time.Since(start) < 2*cfg.VisibilityTimeout; {
+		require.Empty(t, f.deliver(t))
+	}
+
 	require.NoError(t, f.Subscribe(t.Context(), nackQueue, "", "other", nackGroup, ""))
-	assert.Eventually(t, func() bool { return len(f.deliver(t)) == 1 }, time.Second, time.Millisecond)
+	assert.Equal(t, []string{"m"}, f.deliver(t))
 }
 
 // Returning a message over and over ends at the delivery limit.
