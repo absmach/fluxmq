@@ -431,14 +431,14 @@ func warnListenerScopedBinding(cfg *config.Config, logger *slog.Logger) {
 }
 
 func main() {
-	// Deferred first, so it runs after every other cleanup.
-	serverFailed := false
-	defer func() {
-		if serverFailed {
-			os.Exit(1)
-		}
-	}()
+	if run() {
+		os.Exit(1)
+	}
+}
 
+// run starts the broker and blocks until it has shut down. It reports whether
+// a server failure, and not a signal, was the reason.
+func run() (serverFailed bool) {
 	configFile := flag.String("config", "", "Path to configuration file")
 	configOptional := flag.Bool("config-optional", false,
 		"Fall back to built-in defaults when --config names a file that does not exist")
@@ -1603,6 +1603,7 @@ func main() {
 
 	wg.Wait()
 	slog.Info("MQTT broker stopped")
+	return serverFailed
 }
 
 // wantsDurableSync reports whether any queue will acknowledge publishes only
