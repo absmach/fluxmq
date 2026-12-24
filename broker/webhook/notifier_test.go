@@ -596,57 +596,63 @@ func TestAtomicNotifier_CloseIdempotent(t *testing.T) {
 	}
 }
 
-func TestNotifier_GracefulShutdown(t *testing.T) {
-	processedCount := int32(0)
-	sender := newMockSender()
-	sender.sendFunc = func(ctx context.Context, url string, headers map[string]string, payload []byte, timeout time.Duration) error {
-		atomic.AddInt32(&processedCount, 1)
-		time.Sleep(20 * time.Millisecond)
-		return nil
+func TestNotifierCloseDrainsQueue(t *testing.T) {
+	const eventCount = 20
+	cases := []struct {
+		name            string
+		shutdownTimeout time.Duration
+		send            func(ctx context.Context) error
+		wantAll         bool
+	}{
+		{name: "sends queued events", shutdownTimeout: 10 * time.Second, send: func(context.Context) error { return nil }, wantAll: true},
+		{name: "tries each event once", shutdownTimeout: 10 * time.Second, send: func(context.Context) error { return errors.New("refused") }, wantAll: true},
+		{name: "gives up after the timeout", shutdownTimeout: 50 * time.Millisecond, send: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Int32
+			release := make(chan struct{})
+			sender := newMockSender()
+			sender.sendFunc = func(ctx context.Context, _ string, _ map[string]string, _ []byte, _ time.Duration) error {
+				sent.Add(1)
+				<-release
+				return tc.send(ctx)
+			}
+			notifier, err := NewNotifier(config.WebhookConfig{
+				QueueSize:  eventCount,
+				DropPolicy: dropPolicyOldest,
+				Workers:    1,
+				Defaults: config.WebhookDefaults{
+					Timeout:        time.Minute,
+					Retry:          config.RetryConfig{MaxAttempts: 3, InitialInterval: time.Hour, MaxInterval: time.Hour, Multiplier: 1},
+					CircuitBreaker: config.CircuitBreakerConfig{FailureThreshold: 10 * eventCount, ResetTimeout: time.Minute},
+				},
+				ShutdownTimeout: tc.shutdownTimeout,
+				Endpoints:       []config.WebhookEndpoint{{Name: testName, Type: testTypeHTTP, URL: testWebhookURL}},
+			}, "broker-1", sender, slog.New(slog.DiscardHandler))
+			require.NoError(t, err)
+			for range eventCount {
+				require.NoError(t, notifier.Notify(context.Background(), events.ClientConnected{ClientID: testClientID}))
+			}
 
-	cfg := config.WebhookConfig{
-		QueueSize:  100,
-		DropPolicy: dropPolicyOldest,
-		Workers:    3,
-		Defaults: config.WebhookDefaults{
-			Timeout: 5 * time.Second,
-			Retry: config.RetryConfig{
-				MaxAttempts: 1,
-			},
-			CircuitBreaker: config.CircuitBreakerConfig{
-				FailureThreshold: 10,
-				ResetTimeout:     10 * time.Second,
-			},
-		},
-		ShutdownTimeout: 1 * time.Second,
-		Endpoints: []config.WebhookEndpoint{
-			{Name: testName, Type: testTypeHTTP, URL: testWebhookURL},
-		},
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				notifier.Close()
+			}()
+			<-notifier.ctx.Done()
+			close(release)
+			<-closed
+			notifier.wg.Wait()
+
+			if tc.wantAll {
+				require.EqualValues(t, eventCount, sent.Load())
+			} else {
+				require.Less(t, sent.Load(), int32(eventCount), "sending stops with the shutdown timeout")
+			}
+		})
 	}
-
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
-	notifier, err := NewNotifier(cfg, "broker-1", sender, logger)
-	if err != nil {
-		t.Fatalf("failed to create notifier: %v", err)
-	}
-
-	// Send some events
-	for i := 0; i < 5; i++ {
-		event := events.ClientConnected{ClientID: testClientID}
-		notifier.Notify(context.Background(), event) //nolint:errcheck // best-effort fire-and-forget in test
-	}
-
-	// Give workers a moment to start processing
-	time.Sleep(50 * time.Millisecond)
-
-	// Close should wait for in-progress events to complete
-	notifier.Close()
-
-	// Verify some events were processed during graceful shutdown
-	processed := atomic.LoadInt32(&processedCount)
-	if processed == 0 {
-		t.Error("expected at least some events to be processed during graceful shutdown, got 0")
-	}
-	t.Logf("processed %d events during graceful shutdown", processed)
 }
