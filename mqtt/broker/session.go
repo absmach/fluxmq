@@ -22,7 +22,6 @@ import (
 	clusterv1 "github.com/absmach/fluxmq/pkg/proto/cluster/v1"
 	"github.com/absmach/fluxmq/storage"
 	"github.com/absmach/fluxmq/storage/messages"
-	"github.com/absmach/fluxmq/topics"
 )
 
 // CreateSession creates a new session or returns an existing one.
@@ -813,17 +812,8 @@ func (b *Broker) deleteStoredMessages(clientID string) error {
 func (b *Broker) dropSessionLocked(ctx context.Context, s *session.Session, releaseOwnership bool) {
 	b.sessionsMap.Delete(s.ID)
 
-	subs := s.GetSubscriptions()
-	for filter := range subs {
-		if topics.IsShared(filter) {
-			if b.sharedSubs.Unsubscribe(s.ID, filter) {
-				shareName, topicFilter, _ := topics.ParseShared(filter)
-				shareClientID := "$share/" + shareName + "/" + topicFilter
-				b.router.Unsubscribe(shareClientID, topicFilter) //nolint:errcheck // best-effort cleanup during session destroy
-			}
-		} else {
-			b.router.Unsubscribe(s.ID, filter) //nolint:errcheck // best-effort cleanup during session destroy
-		}
+	for filter := range s.GetSubscriptions() {
+		b.unrouteSubscription(s.ID, filter)
 	}
 
 	if b.cluster != nil {
@@ -1121,10 +1111,7 @@ func (b *Broker) restoreSessionFromStorage(s *session.Session, clientID string, 
 	}
 
 	for _, sub := range subs {
-		// Add to local router (critical for message routing!)
-		b.router.Subscribe(s.ID, sub.Filter, sub.QoS, sub.Options) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-
-		// Add to session
+		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
 		s.AddSubscription(sub.Filter, sub.Options)
 
 		// Add to local subscription storage
@@ -1229,10 +1216,7 @@ func (b *Broker) restoreSubscriptionsFromTakeover(s *session.Session, state *clu
 	for _, transferred := range state.Subscriptions {
 		sub := cluster.SubscriptionFromProto(s.ID, transferred)
 
-		// Add to local router
-		b.router.Subscribe(s.ID, sub.Filter, sub.QoS, sub.Options) //nolint:errcheck // subscribe errors are non-fatal; message routing degrades gracefully
-
-		// Add to session
+		b.routeSubscription(s.ID, sub.Filter, sub.QoS, sub.Options)
 		s.AddSubscription(sub.Filter, sub.Options)
 
 		// Add to local subscription storage
