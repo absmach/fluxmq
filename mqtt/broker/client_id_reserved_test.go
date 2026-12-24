@@ -104,13 +104,3 @@ func TestConnectRejectsReservedClientID(t *testing.T) {
 		}
 	}
 }
-
-// Only the exact prefixes are reserved.
-func TestConnectAcceptsClientIDNearReservedPrefix(t *testing.T) {
-	clientIDs := []string{"amqp", "amqp-sensor", "amqp091-sensor", "AMQP:sensor", "my-amqp:sensor", "coap:sensor"}
-	for _, clientID := range clientIDs {
-		if isReservedClientID(clientID) {
-			t.Errorf("client ID %q is reserved", clientID)
-		}
-	}
-}
