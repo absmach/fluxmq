@@ -107,21 +107,19 @@ func (h *v3Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 
 	var will *storage.WillMessage
 	if p.WillFlag {
-		if err := topics.ValidateTopicName(p.WillTopic); err != nil {
-			h.broker.telemetry.stats.IncrementProtocolErrors()
-			sendV3ConnAck(conn, false, v3.ConnAckIdentifierRejected) //nolint:errcheck // best-effort rejection reply before closing
-			conn.Close()
-			return ErrTopicInvalid
-		}
 		// Note: Will payload is stored as []byte in storage.WillMessage
 		//nolint:godox // TODO: Consider zero-copy for will messages in future
 		will = &storage.WillMessage{
-			ClientID:   clientID,
-			Topic:      p.WillTopic,
-			Payload:    p.WillMessage,
-			QoS:        p.WillQoS,
-			Retain:     p.WillRetain,
-			Properties: setOriginProperties(nil, externalID),
+			ClientID: clientID,
+			Topic:    p.WillTopic,
+			Payload:  p.WillMessage,
+			QoS:      p.WillQoS,
+			Retain:   p.WillRetain,
+		}
+		if err := h.broker.admitWill(ctx, will, externalID); err != nil {
+			sendV3ConnAck(conn, false, v3WillRefusalCode(err)) //nolint:errcheck // best-effort rejection reply before closing
+			conn.Close()
+			return err
 		}
 	}
 
@@ -200,6 +198,16 @@ func (h *v3Handler) HandleConnect(ctx context.Context, conn core.Connection, pkt
 	h.broker.deliverBacklog(ctx, s, conn, epoch, sessionPresent, h.deliverOfflineMessages)
 
 	return h.broker.runSession(ctx, h, s, conn, epoch, time.Duration(p.KeepAlive)*time.Second)
+}
+
+// v3WillRefusalCode maps an admitWill error to a CONNACK return code. MQTT
+// 3.1.1 has no code for a bad Will, so everything but a lack of permission is
+// reported as a rejected identifier.
+func v3WillRefusalCode(err error) byte {
+	if errors.Is(err, ErrNotAuthorized) {
+		return v3.ConnAckNotAuthorized
+	}
+	return v3.ConnAckIdentifierRejected
 }
 
 // HandlePublish handles PUBLISH packets.
