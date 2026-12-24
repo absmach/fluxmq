@@ -54,6 +54,7 @@ func (c *readyQueueCoordinator) LeaderForQueue(string) string { return "127.0.0.
 
 func (c *readyQueueCoordinator) LeaderIDForQueue(string) string                       { return "node-1" }
 func (c *readyQueueCoordinator) EnsureQueue(context.Context, types.QueueConfig) error { return nil }
+func (c *readyQueueCoordinator) UpdateQueue(context.Context, types.QueueConfig) error { return nil }
 func (c *readyQueueCoordinator) ApplyCreateQueue(ctx context.Context, cfg types.QueueConfig) error {
 	return c.store.CreateQueue(ctx, cfg)
 }
@@ -62,12 +63,17 @@ func (c *readyQueueCoordinator) ApplyUpdateQueue(ctx context.Context, cfg types.
 	return c.store.UpdateQueue(ctx, cfg)
 }
 
+// newStoreHandler returns a handler with a queue manager on top of store.
+func newStoreHandler(store *memlog.Store) *Handler {
+	return NewHandler(queuepkg.NewManager(store, noopGroupStore{}, nil, queuepkg.DefaultConfig(), nil, nil), nil, nil, nil)
+}
+
 func TestListQueuesFilteringAndPagination(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	store := memlog.New()
-	h := NewHandler(nil, store, nil, nil)
+	h := newStoreHandler(store)
 
 	for _, name := range []string{"alpha", "beta", "delta", "gamma"} {
 		cfg := types.DefaultQueueConfig(name, "$queue/"+name+"/#")
@@ -291,7 +297,7 @@ func TestUpdateQueueAppliesConfig(t *testing.T) {
 
 	ctx := context.Background()
 	store := memlog.New()
-	h := NewHandler(nil, store, nil, nil)
+	h := newStoreHandler(store)
 
 	cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 	if err := store.CreateQueue(ctx, cfg); err != nil {
@@ -357,7 +363,11 @@ func TestUpdateQueueAcceptsUnchangedReplicationPlacement(t *testing.T) {
 	ctx := context.Background()
 
 	store := memlog.New()
-	h := NewHandler(nil, store, noopGroupStore{}, nil)
+	managerConfig := queuepkg.DefaultConfig()
+	managerConfig.WritePolicy = queuepkg.WritePolicyReject
+	manager := queuepkg.NewManager(store, noopGroupStore{}, nil, managerConfig, nil, nil)
+	manager.SetRaftCoordinator(&readyQueueCoordinator{store: store})
+	h := NewHandler(manager, nil, nil, nil)
 
 	cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 	cfg.Replication.Enabled = true
@@ -423,7 +433,7 @@ func TestUpdateQueueRefusesReplicationPlacementChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store := memlog.New()
-			h := NewHandler(nil, store, noopGroupStore{}, nil)
+			h := newStoreHandler(store)
 
 			cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 			cfg.Replication.Enabled = tc.replicate
@@ -753,7 +763,7 @@ func TestSeekToTimestamp(t *testing.T) {
 
 	ctx := context.Background()
 	store := memlog.New()
-	h := NewHandler(nil, store, nil, nil)
+	h := newStoreHandler(store)
 
 	cfg := types.DefaultQueueConfig(testQueueEvents, "$queue/events/#")
 	if err := store.CreateQueue(ctx, cfg); err != nil {
@@ -931,7 +941,7 @@ func TestUpdateQueueMaskAppliesZeroValues(t *testing.T) {
 	ctx := context.Background()
 
 	store := memlog.New()
-	h := NewHandler(nil, store, noopGroupStore{}, nil)
+	h := newStoreHandler(store)
 
 	cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 	cfg.Retention.RetentionBytes = 4096
@@ -982,7 +992,7 @@ func TestUpdateQueueRefusesImplicitAndExplicitLocalisation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			store := memlog.New()
-			h := NewHandler(nil, store, noopGroupStore{}, nil)
+			h := newStoreHandler(store)
 
 			cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 			cfg.Replication.Enabled = true
@@ -1017,7 +1027,7 @@ func TestUpdateQueueRejectsUnknownMaskPath(t *testing.T) {
 	ctx := context.Background()
 
 	store := memlog.New()
-	h := NewHandler(nil, store, noopGroupStore{}, nil)
+	h := newStoreHandler(store)
 	if err := store.CreateQueue(ctx, types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")); err != nil {
 		t.Fatalf("create queue: %v", err)
 	}
@@ -1050,7 +1060,7 @@ func TestUpdateQueueRequiresConfig(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			store := memlog.New()
-			h := NewHandler(nil, store, noopGroupStore{}, nil)
+			h := newStoreHandler(store)
 
 			cfg := types.DefaultQueueConfig(testQueueOrders, "$queue/orders/#")
 			cfg.Retention.RetentionBytes = 4096
