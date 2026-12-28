@@ -100,9 +100,8 @@ github.com/pion/transport/v5 v5.1.6 h1:UX28ez9Hn1kwiDEfUd4dB5RC7Ufjv/zhZ6PB0EkxE
 github.com/pion/transport/v5 v5.1.6/go.mod h1:Qxw6fCEjFWQkRDZOhS4Vf+neJBcihauvA3uyEa1J1F0=
 github.com/plgd-dev/go-coap/v3 v3.9.2 h1:NpUyvKnmA68Wa27D/QvP9MG5Cpv6ZfSDT4kps6kuCs4=
 github.com/plgd-dev/go-coap/v3 v3.9.2/go.mod h1:c5g9y7lounky3mdMrs7gmy9fpfOrSamsjXNyczHcwXs=
+github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=
-github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/prometheus/client_golang v1.24.1 h1:JnJkREXzWxUdCuPFpIWZiPispT9xVV59uiuyR2bPlnU=
 github.com/prometheus/client_golang v1.24.1/go.mod h1:F+oSRECHg4sse5ucfYpYDeIv/hu68Zo0uoHKetWnzcE=
 github.com/prometheus/client_model v0.6.3 h1:O0jaTVAYNxTHYInEPFJt5I3+sN8zqBtVMPTB1qyxiEo=
@@ -141,10 +140,10 @@ go.etcd.io/etcd/client/pkg/v3 v3.7.5 h1:7ic3cBY7yQyYoemmhXKx5IoDDCd0SvU9F3pFUrGZ
 go.etcd.io/etcd/client/pkg/v3 v3.7.5/go.mod h1:jVpHYdhSwRClLk5VhnBDRbIlA3k8Pwi0Pmm8gi3iSaU=
 go.etcd.io/etcd/client/v3 v3.7.5 h1:ihR+iurgyFfgkOTJmpPONl2eVB8k0O8DTkyyVZbYGbQ=
 go.etcd.io/etcd/client/v3 v3.7.5/go.mod h1:fc1CoF5c4xoah+92KjxzyQTA3ANaOz6uppPdTPu/nwY=
-go.etcd.io/etcd/pkg/v3 v3.7.4 h1:+EFNlbNYoOWNazTNSBrU+5TCVvxQoDLa0cUN2t/2HUw=
-go.etcd.io/etcd/pkg/v3 v3.7.4/go.mod h1:QUsfihimN6X4RC/hJ+MfcopgfF3tmSAGioodMddxCjw=
-go.etcd.io/etcd/server/v3 v3.7.4 h1:CF4y3CspVWqGO6p76K/M7/+cWDI7NbxpWItTK5QO4GI=
-go.etcd.io/etcd/server/v3 v3.7.4/go.mod h1:DPeTpXLMvAQ24r+uGSe1Ah3tjUpEL4jpzXHRoIRlirU=
+go.etcd.io/etcd/pkg/v3 v3.7.5 h1:MV5J/VQ5iCLlbR9Sz2UzbMLnbIwARwKjowNNczj4RFk=
+go.etcd.io/etcd/pkg/v3 v3.7.5/go.mod h1:5VufzFFKihpiyIvFXADseENpKfL6swdkJ7Y4DAPOL98=
+go.etcd.io/etcd/server/v3 v3.7.5 h1:lmyMIiRN/hSz7PP89g1JvT+rDD77jh/LzZsSEbGDLHM=
+go.etcd.io/etcd/server/v3 v3.7.5/go.mod h1:b35nfwu97LnOKc8L3T5p3fRTrBT2bz1WOdIZkpXb9X8=
 go.etcd.io/raft/v3 v3.7.0 h1:BGzlwx07bLv8PW6OU5HObuz1y4hlPZUXA07pM1mPUh4=
 go.etcd.io/raft/v3 v3.7.0/go.mod h1:6gX6T2X907DjnjsFLODnTxba77stjs84W9gTTI0GUNA=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
