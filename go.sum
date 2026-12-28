@@ -225,8 +225,8 @@ google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 h1:
 google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972/go.mod h1:T2EZt+uhefg9Jhmovc6NLhtwf6cJnFAk1UDcWG5zS9k=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 h1:+HvG6t+1Owr+0YLuHo6vnpgP1MvAqlpovMQ2QIMKNsg=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
-google.golang.org/grpc v1.87.0-dev h1:/1h8fn9dbm64+8LYR8RiFCOppugb7T9wvDpYoCOwD/o=
-google.golang.org/grpc v1.87.0-dev/go.mod h1:f7bX1I6BdLwkqJASE3AYJxCO7OojoaPuneadNRZujxg=
+google.golang.org/grpc v1.88.0-dev h1:vs7FkdwV2ptoe7t7RV0CoGRatHau9GrBtqSGQcpP5pw=
+google.golang.org/grpc v1.88.0-dev/go.mod h1:dqfptqGRYrjBpzkV2lzhRbDOqDYv0MJLT5xfjUegc0A=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
